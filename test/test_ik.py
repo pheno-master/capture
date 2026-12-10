@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from capture.core.ik import ik_seeds, select_joints
+from capture.core.parking import JointParker, parse_joint_assignments
 
 
 def test_first_seed_is_current_state_and_rest_within_limits():
@@ -22,3 +23,24 @@ def test_select_joints_drops_gripper_and_reports_missing():
     assert select_joints(sol, ["j1", "j2"]) == {"j1": 0.1, "j2": 0.2}
     with pytest.raises(KeyError, match="j3"):
         select_joints(sol, ["j1", "j3"])
+
+
+def test_parse_joint_assignments():
+    assert parse_joint_assignments("j1=0.5, j2=-1.25") == {"j1": 0.5, "j2": -1.25}
+    for bad in ("", "j1", "=1", "j1=x"):
+        with pytest.raises(ValueError):
+            parse_joint_assignments(bad)
+
+
+def test_joint_parker_moves_to_configured_joints():
+    calls = []
+
+    class M:
+        def move_joints(self, joints):
+            calls.append(joints)
+            return True
+
+    assert JointParker(M(), {"j1": 0.1}).park()
+    assert calls == [{"j1": 0.1}]
+    with pytest.raises(ValueError):
+        JointParker(M(), {})

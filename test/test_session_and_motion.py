@@ -73,3 +73,47 @@ def test_roll_search_gives_up(pose):
     mover = RollSearchMover(FakeMover(FakeClock(), reachable=lambda T: False), rolls_deg=(0, 180))
     assert not mover.move_camera_to(pose)
     assert mover.last_reached is None
+
+
+class RecordingParker:
+    def __init__(self, log, ok=True):
+        self.log, self.ok = log, ok
+
+    def park(self):
+        self.log.append("park")
+        return self.ok
+
+
+def test_parks_before_and_after_with_prompt_in_between(views):
+    clock, sink, log = FakeClock(), MemorySink(), []
+    capturer = ScriptedCapturer(clock, [frame(T) for T in views])
+    mover = FakeMover(clock)
+    session = ScanSession(mover, capturer, sink, clock, lambda i, n, s: log.append("view"),
+                          parker=RecordingParker(log), before_views=lambda: log.append("prompt"))
+    summary = session.run(views)
+    assert log == ["park", "prompt", "view", "view", "view", "view", "park"]
+    assert summary.captured == 4
+    assert summary.motion_time_s == pytest.approx(8.0)  # parking not counted
+
+
+def test_park_failure_aborts_before_any_view(views):
+    clock, log = FakeClock(), []
+    mover = FakeMover(clock)
+    session = ScanSession(mover, ScriptedCapturer(clock, []), MemorySink(), clock,
+                          parker=RecordingParker(log, ok=False))
+    with pytest.raises(RuntimeError, match="park"):
+        session.run(views)
+    assert mover.requests == []
+
+
+def test_parks_again_when_scan_is_interrupted(views):
+    clock, log = FakeClock(), []
+
+    class Exploding:
+        def capture(self):
+            raise KeyboardInterrupt
+
+    session = ScanSession(FakeMover(clock), Exploding(), MemorySink(), clock, parker=RecordingParker(log))
+    with pytest.raises(KeyboardInterrupt):
+        session.run(views)
+    assert log == ["park", "park"]

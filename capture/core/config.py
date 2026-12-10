@@ -45,6 +45,19 @@ class MotionSettings:
 
 
 @dataclass(frozen=True)
+class ParkSettings:
+    """Safe joint configuration used before and after every scan."""
+
+    enabled: bool = False
+    joints: Mapping[str, float] = field(default_factory=dict)  # joint name -> radians
+    wait_for_enter: bool = True  # after parking: pause so the plant can be placed
+
+    def __post_init__(self) -> None:
+        if self.enabled and not self.joints:
+            raise ValueError("park.enabled needs park.joints")
+
+
+@dataclass(frozen=True)
 class ScanConfig:
     output_root: str
     plant_id: str
@@ -52,7 +65,14 @@ class ScanConfig:
     capture: CaptureSettings = field(default_factory=CaptureSettings)
     ros: RosSettings = field(default_factory=RosSettings)
     motion: MotionSettings = field(default_factory=MotionSettings)
+    park: ParkSettings = field(default_factory=ParkSettings)
     notes: str = ""
+
+    def __post_init__(self) -> None:
+        if self.park.enabled and self.ros.arm_joints:
+            unknown = set(self.park.joints) - set(self.ros.arm_joints)
+            if unknown:
+                raise ValueError(f"park.joints has joint(s) not in ros.arm_joints: {sorted(unknown)}")
 
 
 def build_dataclass(cls: type, data: Mapping[str, Any], path: str = ""):

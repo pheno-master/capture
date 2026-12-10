@@ -17,6 +17,11 @@ class Capturer(Protocol):
     def capture(self) -> CaptureOutcome: ...
 
 
+class Parker(Protocol):
+    def park(self) -> bool:
+        """Move the arm to its safe park pose. Returns False if that failed."""
+
+
 ProgressCallback = Callable[[int, int, str], None]  # (view index, total, status)
 
 
@@ -31,20 +36,35 @@ class ScanSession:
         sink: FrameSink,
         clock: Clock,
         on_progress: ProgressCallback | None = None,
+        parker: Parker | None = None,
+        before_views: Callable[[], None] | None = None,
     ) -> None:
         self._mover = mover
         self._capturer = capturer
         self._sink = sink
         self._clock = clock
         self._on_progress = on_progress or _log_progress
+        self._parker = parker
+        self._before_views = before_views
 
     def run(self, views: Sequence[np.ndarray]) -> ScanSummary:
+        """Park, call before_views (e.g. "place the plant"), scan every view,
+        and park again, also if the scan fails or is interrupted. Parking and
+        waiting are not counted in the summary's times."""
+        if self._parker is not None and not self._parker.park():
+            raise RuntimeError("could not move to the park pose; scan not started")
+        if self._before_views is not None:
+            self._before_views()
         summary = ScanSummary(planned=len(views))
-        start = self._clock.now()
-        for index, T_world_cam in enumerate(views):
-            status = self._scan_view(index, T_world_cam, summary)
-            self._on_progress(index, len(views), status)
-        summary.total_time_s = self._clock.now() - start
+        try:
+            start = self._clock.now()
+            for index, T_world_cam in enumerate(views):
+                status = self._scan_view(index, T_world_cam, summary)
+                self._on_progress(index, len(views), status)
+            summary.total_time_s = self._clock.now() - start
+        finally:
+            if self._parker is not None and not self._parker.park():
+                log.warning("could not move back to the park pose")
         return summary
 
     def _scan_view(self, index: int, T_world_cam: np.ndarray, summary: ScanSummary) -> str:

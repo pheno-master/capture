@@ -24,6 +24,7 @@ from ..core.dataset_writer import DatasetWriter
 from ..core.image_io import Cv2ImageWriter
 from ..core.geometry import camera_target_to_ee_target
 from ..core.motion import RollSearchMover, roll_about_optical_axis
+from ..core.parking import JointParker, parse_joint_assignments
 from ..core.session import ScanSession
 from ..core.views import hemisphere_views, shell_poses
 from .clock import RosClock
@@ -44,14 +45,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                    help="map which camera positions around views.center the arm can reach (no motion) and exit")
     p.add_argument("--reach-table", action="store_true",
                    help="table of reachable directions per (radius, elevation) around views.center (no motion)")
-    
+    p.add_argument("--print-joints", action="store_true", help="print the current arm joint positions and exit")
+    p.add_argument("--goto-joints", metavar="NAME=RAD,...",
+                   help="move the arm to these joint positions and exit (to try out a park pose)")
+    p.add_argument("--park", action="store_true", help="move the arm to the configured park pose and exit")
     return p.parse_args(argv)
 
 
 def print_plan(cfg: ScanConfig) -> None:
     views = hemisphere_views(cfg.views)
     print(f"{len(views)} planned views (camera positions in {cfg.ros.base_frame}, metres):")
-
     for i, T in enumerate(views):
         x, y, z = T[:3, 3]
         print(f"  {i:3d}: ({x:+.3f}, {y:+.3f}, {z:+.3f})")
@@ -60,14 +63,11 @@ def print_plan(cfg: ScanConfig) -> None:
 def wait_for(fn, what: str, timeout_s: float, clock: RosClock):
     """Poll fn() until it returns something other than None."""
     deadline = clock.now() + timeout_s
-
     while clock.now() < deadline:
         value = fn()
         if value is not None:
             return value
-        
         clock.sleep(0.2)
-
     raise RuntimeError(f"timed out waiting for {what}")
 
 
@@ -76,15 +76,12 @@ def build_ik(node: Node, cfg: ScanConfig, attempts: int | None = None):
     r = cfg.ros
     if not r.arm_joints:
         return None
-    
     from .ik_client import IkClient
 
     ik = IkClient(node, r.planning_group, r.ee_link, r.base_frame, tuple(r.arm_joints),
                   attempts=attempts or r.ik_attempts, timeout_s=r.ik_timeout_s)
-    
     if not ik.wait_for_service(STARTUP_TIMEOUT_S):
         raise RuntimeError("no /compute_ik service: is move_group running?")
-    
     return ik
 
 
@@ -97,14 +94,12 @@ def build_mover(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray):
         mover = MoveGroupMover(node, r.planning_group, r.ee_link, r.base_frame, T_ee_cam, ik=build_ik(node, cfg))
         if not mover.wait_for_server(STARTUP_TIMEOUT_S):
             raise RuntimeError("no MoveGroup action server: is move_group (e.g. demo.launch.py) running?")
-        
         return mover
-    
     from moveit.planning import MoveItPy  # only needed for the moveit_py backend
+
     from .moveit_mover import MoveItMover
 
     moveit = MoveItPy(node_name=f"{node.get_name()}_moveit")
-
     return MoveItMover(moveit, r.planning_group, r.ee_link, r.base_frame, T_ee_cam, node.get_logger())
 
 
@@ -112,7 +107,6 @@ def _reach_tester(node: Node, cfg: ScanConfig, attempts: int | None = None):
     """Returns (reachable(T_world_cam) -> bool, current camera pose)."""
     if not cfg.ros.arm_joints:
         raise RuntimeError("reach checks need ros.arm_joints in the config")
-    
     clock = RosClock(node)
     poses = TfPoseSource(node, cfg.ros.base_frame, cfg.ros.camera_frame, cfg.ros.tf_timeout_s)
     T_ee_cam = wait_for(lambda: poses.static_transform(cfg.ros.ee_link, cfg.ros.camera_frame),
@@ -126,10 +120,8 @@ def _reach_tester(node: Node, cfg: ScanConfig, attempts: int | None = None):
 
     sanity = reachable(T_now)
     print(f"sanity check, current camera pose: {'OK' if sanity else 'FAILED'}")
-
     if not sanity:
         print("  -> IK cannot even reach the pose the arm is in now: check arm_joints, ee_link, base_frame")
-
     return reachable, T_now
 
 
@@ -142,6 +134,36 @@ def _reachable_with_some_roll(reachable, T: np.ndarray, rolls) -> bool:
     return any(reachable(roll_about_optical_axis(T, r)) for r in rolls)
 
 
+def build_joint_mover(node: Node, cfg: ScanConfig):
+    """A mover for joint goals only (no camera or hand-eye needed)."""
+    if cfg.ros.mover != "move_group":
+        raise RuntimeError("joint goals and parking need ros.mover: move_group")
+    from .move_group_mover import MoveGroupMover
+
+    mover = MoveGroupMover(node, cfg.ros.planning_group, cfg.ros.ee_link, cfg.ros.base_frame, np.eye(4))
+    if not mover.wait_for_server(STARTUP_TIMEOUT_S):
+        raise RuntimeError("no MoveGroup action server: is move_group (e.g. demo.launch.py) running?")
+    return mover
+
+
+def print_joints(node: Node, cfg: ScanConfig) -> None:
+    clock = RosClock(node)
+    joints = RosJointSource(node, cfg.ros.joint_states_topic)
+    positions = wait_for(lambda: joints.joint_positions() or None, cfg.ros.joint_states_topic, STARTUP_TIMEOUT_S, clock)
+    names = cfg.ros.arm_joints or tuple(positions)
+    print("current joint positions (rad):")
+    for n in names:
+        print(f"  {n}: {positions.get(n, float('nan')):+.4f}")
+    print("\nas a park pose:\npark:\n  enabled: true\n  joints:")
+    for n in names:
+        print(f"    {n}: {positions.get(n, float('nan')):.4f}")
+
+
+def goto_joints(node: Node, cfg: ScanConfig, joints: dict[str, float]) -> None:
+    ok = build_joint_mover(node, cfg).move_joints(joints)
+    print("reached" if ok else "FAILED: see the move_group window for the reason")
+
+
 def check_reach(node: Node, cfg: ScanConfig) -> None:
     """Report which planned views (and which rolls) have an IK solution."""
     reachable, _ = _reach_tester(node, cfg)
@@ -149,13 +171,11 @@ def check_reach(node: Node, cfg: ScanConfig) -> None:
     views = hemisphere_views(cfg.views)
     print(f"\n{'view':>4}  {'position (m)':^26}  " + "  ".join(f"{r:>5.0f}°" for r in rolls))
     total = 0
-
     for i, T in enumerate(views):
         hits = _reachable_any_roll(reachable, T, rolls)
         total += any(hits)
         x, y, z = T[:3, 3]
         print(f"{i:4d}  ({x:+.3f}, {y:+.3f}, {z:+.3f})  " + "  ".join(f"{'yes' if h else '-':>6}" for h in hits))
-
     print(f"\n{total}/{len(views)} views reachable with at least one roll")
 
 
@@ -174,18 +194,15 @@ def reach_map(node: Node, cfg: ScanConfig) -> None:
     print(f"\nreach map around centre ({c[0]:+.3f}, {c[1]:+.3f}, {c[2]:+.3f}) m in {cfg.ros.base_frame}")
     print("azimuth 0° = +x (away from the arm), 180° = towards the arm; '#' reachable, '.' not\n")
     header = "elev \\ azim " + " ".join(f"{a:>3d}" for a in REACH_MAP_AZIMUTHS)
-
     for radius in REACH_MAP_RADII:
         grid = shell_poses(c, radius, REACH_MAP_ELEVATIONS, REACH_MAP_AZIMUTHS, cfg.views.up)
         print(f"radius {radius:.2f} m")
         print(header)
         count = 0
-
         for el, row in zip(REACH_MAP_ELEVATIONS, grid):
             marks = ["#" if _reachable_with_some_roll(reachable, T, rolls) else "." for T in row]
             count += marks.count("#")
             print(f"{el:>9d}°  " + " ".join(f"{m:>3}" for m in marks))
-
         print(f"  {count} reachable\n", flush=True)
 
 
@@ -206,16 +223,13 @@ def reach_table(node: Node, cfg: ScanConfig) -> None:
     print(f"\nreachable directions (of {n}, every {360 // n}°) around ({c[0]:+.3f}, {c[1]:+.3f}, {c[2]:+.3f}) m "
           f"in {cfg.ros.base_frame}\n")
     print("elev \\ radius " + " ".join(f"{r:>5.2f}" for r in REACH_TABLE_RADII))
-
     for el in REACH_TABLE_ELEVATIONS:
         cells = []
         for r in REACH_TABLE_RADII:
             row = shell_poses(c, r, [el], REACH_TABLE_AZIMUTHS, cfg.views.up)[0]
             k = sum(_reachable_with_some_roll(reachable, T, rolls) for T in row)
             cells.append(f"{k if k else '.':>5}")
-
         print(f"{el:>11d}°  " + " ".join(cells), flush=True)
-
     print(f"\n{n} = reachable all the way round; '.' = not at all")
 
 
@@ -228,44 +242,70 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
     intrinsics = images.wait_for_intrinsics(STARTUP_TIMEOUT_S)
     if intrinsics is None:
         raise RuntimeError(f"no CameraInfo on {cfg.ros.camera_info_topic}")
-    
     T_ee_cam: np.ndarray = wait_for(lambda: poses.static_transform(cfg.ros.ee_link, cfg.ros.camera_frame),
                                     f"hand–eye tf {cfg.ros.ee_link} <- {cfg.ros.camera_frame}",
                                     STARTUP_TIMEOUT_S, clock)
 
-    mover = RollSearchMover(build_mover(node, cfg, T_ee_cam), cfg.motion.roll_candidates_deg)
+    robot_mover = build_mover(node, cfg, T_ee_cam)
+    mover = RollSearchMover(robot_mover, cfg.motion.roll_candidates_deg)
     capturer = FrameCapturer(images, poses, joints, clock, cfg.capture)
 
     created = datetime.now()
     out_dir = Path(cfg.output_root) / scan_dir_name(cfg.plant_id, created)
     writer = DatasetWriter(out_dir, intrinsics, Cv2ImageWriter(), metadata=scan_metadata(cfg, created))
 
-    summary = ScanSession(mover, capturer, writer, clock).run(hemisphere_views(cfg.views))
+    parker, before_views = None, None
+    if cfg.park.enabled:
+        if not hasattr(robot_mover, "move_joints"):
+            raise RuntimeError("parking needs ros.mover: move_group")
+        parker = JointParker(robot_mover, cfg.park.joints)
+        if cfg.park.wait_for_enter:
+            before_views = lambda: input("\nArm parked. Place the plant, then press Enter to start the scan... ")
+
+    summary = ScanSession(mover, capturer, writer, clock, parker=parker,
+                          before_views=before_views).run(hemisphere_views(cfg.views))
     writer.finalize(summary)
     node.get_logger().info(
         f"captured {summary.captured}/{summary.planned} views in {summary.total_time_s:.1f} s -> {out_dir}")
-    
     return out_dir
+
+
+def init_ros_keeping_ctrl_c() -> None:
+    """Start rclpy without its own Ctrl+C handler. Ctrl+C then raises
+    KeyboardInterrupt in the scan instead of shutting ROS down first, so the
+    session can still drive the arm back to its park pose."""
+    try:
+        from rclpy.signals import SignalHandlerOptions
+
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    except (ImportError, TypeError):  # older rclpy without this option
+        rclpy.init()
 
 
 def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = parse_args(argv)
     cfg = load_config(args.config)
-
     if args.plan_only:
         print_plan(cfg)
         return
 
-    rclpy.init()
+    init_ros_keeping_ctrl_c()
     node = Node("plant_scan")
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     spinner = threading.Thread(target=executor.spin, daemon=True)  # callbacks run here
     spinner.start()
-
     try:
-        if args.reach_table:
+        if args.print_joints:
+            print_joints(node, cfg)
+        elif args.goto_joints:
+            goto_joints(node, cfg, parse_joint_assignments(args.goto_joints))
+        elif args.park:
+            if not cfg.park.joints:
+                raise RuntimeError("no park.joints in the config")
+            goto_joints(node, cfg, dict(cfg.park.joints))
+        elif args.reach_table:
             reach_table(node, cfg)
         elif args.reach_map:
             reach_map(node, cfg)

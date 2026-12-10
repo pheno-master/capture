@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from capture.core.config import RosSettings, ScanConfig, build_dataclass, load_config, scan_dir_name, scan_metadata
+from capture.core.config import ParkSettings, RosSettings, ScanConfig, build_dataclass, load_config, scan_dir_name, scan_metadata
 from capture.core.views import hemisphere_views
 
 
@@ -40,3 +40,20 @@ def test_metadata_and_dir_name(example_config_path):
 def test_invalid_mover_rejected():
     with pytest.raises(ValueError, match="ros.mover"):
         RosSettings(mover="teleport")
+
+
+def test_park_settings_validation(tmp_path):
+    with pytest.raises(ValueError, match="park.joints"):
+        ParkSettings(enabled=True)
+    p = tmp_path / "c.yaml"
+    p.write_text("""
+output_root: /tmp
+plant_id: p
+views: {center: [0, 0, -0.5], radius: 0.2}
+ros: {arm_joints: [j1, j2]}
+park: {enabled: true, joints: {j1: 0.1, j3: 0.2}}
+""")
+    with pytest.raises(ValueError, match="j3"):
+        load_config(p)
+    p.write_text(p.read_text().replace("j3: 0.2", "j2: 0.2"))
+    assert load_config(p).park.joints == {"j1": 0.1, "j2": 0.2}

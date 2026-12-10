@@ -71,6 +71,10 @@ class MoveGroupMover:
             goal_constraints = self._pose_goal(T_world_ee)
         return self._send(goal_constraints)
 
+    def move_joints(self, joints: dict[str, float]) -> bool:
+        """Implements JointMover: plan and execute a motion to these joint positions."""
+        return self._send(self._joint_goal(dict(joints)))
+
     def _send(self, goal_constraints: Constraints) -> bool:
         goal = MoveGroup.Goal()
         req = goal.request
