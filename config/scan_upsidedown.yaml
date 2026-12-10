@@ -21,11 +21,12 @@ plant_id: ceiling_test
 notes: "arm mounted upside-down above the plant"
 
 views:
-  center: [0.0, 0.0, -0.50]     # then also try -0.55
-  radius: 0.25                      # camera distance from the centre; must clear the leaves
-  elevations_deg: [35, 50, 65]      # rings above the canopy (from the ceiling-mount estimate)
-  views_per_ring: [8, 8, 4]
-  azimuth_range_deg: [0, 360]       # full circle
+  center: [0.0, 0.0, -0.50]
+  radius: 0.22                      # ignored when radii is set
+  elevations_deg: [35, 42, 50]
+  radii: [0.24, 0.22, 0.22]
+  views_per_ring: [8, 8, 6]
+  azimuth_range_deg: [0, 360]
   up: [0, 0, 1]
   serpentine: true
 
@@ -35,7 +36,7 @@ capture:
   max_sync_dt_s: 0.05
 
 motion:
-  roll_candidates_deg: [0, 90, -90, 180]
+  roll_candidates_deg: [180, 90, -90, 0]
 
 ros:
   base_frame: scan_world            # z up; published by start_robot.sh
