@@ -60,3 +60,16 @@ def test_shell_poses_grid_shape_and_distance():
     for row in grid:
         for T in row:
             assert np.isclose(np.linalg.norm(T[:3, 3] - np.array(center)), 0.3)
+
+
+def test_per_ring_radius():
+    s = spec(radii=(0.30, 0.20), serpentine=False)
+    views = hemisphere_views(s)
+    c = np.array(s.center)
+    assert np.allclose([np.linalg.norm(T[:3, 3] - c) for T in views[:6]], 0.30)
+    assert np.allclose([np.linalg.norm(T[:3, 3] - c) for T in views[6:]], 0.20)
+    for T in views:  # still looking at the centre
+        to_c = c - T[:3, 3]
+        assert np.allclose(T[:3, 2], to_c / np.linalg.norm(to_c))
+    with pytest.raises(ValueError, match="radii"):
+        spec(radii=(0.3,))

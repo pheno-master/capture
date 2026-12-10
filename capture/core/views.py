@@ -18,8 +18,9 @@ from .geometry import Matrix4, look_at
 @dataclass(frozen=True)
 class HemisphereSpec:
     center: tuple[float, float, float]  # plant centre in the world frame (m)
-    radius: float  # camera distance from the centre (m)
+    radius: float  # camera distance from the centre (m), used for every ring unless `radii` is set
     elevations_deg: tuple[float, ...] = (20.0, 45.0, 70.0)
+    radii: tuple[float, ...] | None = None  # optional: one radius per ring (overrides `radius`)
     views_per_ring: int | tuple[int, ...] = 12  # one value for all rings, or one per ring
     azimuth_offset_deg: float = 0.0  # rotates every ring (to avoid an unreachable azimuth)
     azimuth_range_deg: tuple[float, float] = (0.0, 360.0)  # restrict to an arc if the arm cannot reach all round
@@ -29,14 +30,27 @@ class HemisphereSpec:
     def __post_init__(self) -> None:
         if self.radius <= 0:
             raise ValueError("radius must be positive")
+        
         if not self.elevations_deg:
             raise ValueError("need at least one elevation")
+        
         if isinstance(self.views_per_ring, tuple) and len(self.views_per_ring) != len(self.elevations_deg):
             raise ValueError("views_per_ring must have one value per elevation")
+        
+        if self.radii is not None:
+            if len(self.radii) != len(self.elevations_deg):
+                raise ValueError("radii must have one value per elevation")
+            
+            if any(r <= 0 for r in self.radii):
+                raise ValueError("every radius must be positive")
+
+    def ring_radii(self) -> tuple[float, ...]:
+        return self.radii if self.radii is not None else (self.radius,) * len(self.elevations_deg)
 
     def ring_sizes(self) -> tuple[int, ...]:
         if isinstance(self.views_per_ring, int):
             return (self.views_per_ring,) * len(self.elevations_deg)
+        
         return self.views_per_ring
 
 
@@ -45,22 +59,27 @@ def azimuths_deg(count: int, start_deg: float, stop_deg: float, offset_deg: floa
     (0° and 360° are the same view); an arc includes both ends."""
     if count < 1:
         return np.empty(0)
+    
     full_circle = np.isclose((stop_deg - start_deg) % 360.0, 0.0)
     values = np.linspace(start_deg, stop_deg, count, endpoint=not full_circle or count == 1)
+
     return values + offset_deg
 
 
 def point_on_sphere(center: np.ndarray, radius: float, azimuth_deg: float, elevation_deg: float) -> np.ndarray:
     az, el = np.radians(azimuth_deg), np.radians(elevation_deg)
+
     return center + radius * np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)])
 
 
-def ring_poses(spec: HemisphereSpec, elevation_deg: float, count: int) -> list[Matrix4]:
+def ring_poses(spec: HemisphereSpec, elevation_deg: float, count: int, radius: float | None = None) -> list[Matrix4]:
     """Camera poses on one ring, all looking at the centre."""
     center = np.asarray(spec.center, float)
     up = np.asarray(spec.up, float)
+    r = spec.radius if radius is None else radius
+
     return [
-        look_at(point_on_sphere(center, spec.radius, az, elevation_deg), center, up)
+        look_at(point_on_sphere(center, r, az, elevation_deg), center, up)
         for az in azimuths_deg(count, *spec.azimuth_range_deg, spec.azimuth_offset_deg)
     ]
 
@@ -71,14 +90,18 @@ def serpentine(rings: Sequence[Sequence[Matrix4]]) -> list[Matrix4]:
     out: list[Matrix4] = []
     for i, ring in enumerate(rings):
         out.extend(reversed(ring) if i % 2 else ring)
+
     return out
 
 
 def hemisphere_views(spec: HemisphereSpec) -> list[Matrix4]:
     """All planned camera poses (T_world_cam), in capture order."""
-    rings = [ring_poses(spec, el, n) for el, n in zip(spec.elevations_deg, spec.ring_sizes())]
+    rings = [ring_poses(spec, el, n, r)
+             for el, n, r in zip(spec.elevations_deg, spec.ring_sizes(), spec.ring_radii())]
+    
     if spec.serpentine:
         return serpentine(rings)
+    
     return [pose for ring in rings for pose in ring]
 
 
@@ -89,4 +112,5 @@ def shell_poses(center: Sequence[float], radius: float, elevations_deg: Sequence
     the arm can place the camera before choosing a view plan."""
     c = np.asarray(center, float)
     u = np.asarray(up, float)
+
     return [[look_at(point_on_sphere(c, radius, az, el), c, u) for az in azimuths] for el in elevations_deg]
