@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Start everything the capture script needs, in one tmux session.
+#
+#   ./start_robot.sh          start (or re-attach to) the session
+#   ./start_robot.sh stop     stop everything
+#
+# Windows (switch with Ctrl-b then the number; detach with Ctrl-b d):
+#   0 moveit   MoveIt + simulated arm (demo.launch.py, no RViz)
+#   1 driver   bridge from MoveIt's joint states to the real servos
+#   2 camera   usb_cam
+#   3 tf       camera optical frame + scan_world (z up, for the ceiling mount)
+#   4 scan     a sourced shell in the workspace, ready for the capture script
+
+SESSION=robot
+
+# --- settings: adjust to your setup ------------------------------------------
+DRIVER=sync_plan                 # or sync_plan_nx: the one that worked in the smoke test
+VIDEO_DEVICE=/dev/video0
+ROS_DOMAIN=""                    # set a number (e.g. 0) only if your terminals need it
+CONFIG=~/jetcobot_ws/src/capture/config/scan_ceiling.yaml
+# -----------------------------------------------------------------------------
+
+SETUP="source /opt/ros/humble/setup.bash && source ~/jetcobot_colcon_ws/install/setup.bash && source ~/jetcobot_ws/install/setup.bash"
+if [ -n "$ROS_DOMAIN" ]; then
+  SETUP="$SETUP && export ROS_DOMAIN_ID=$ROS_DOMAIN"
+fi
+
+# Wait until a topic exists (asks the network directly, not the ros2 daemon).
+wait_for_topic() {
+  echo "until ros2 topic list --no-daemon 2>/dev/null | grep -qx '$1'; do echo 'waiting for $1 ...'; sleep 1; done"
+}
+
+if [ "$1" = "stop" ]; then
+  tmux kill-session -t "$SESSION" 2>/dev/null && echo "stopped session '$SESSION'" || echo "no session '$SESSION' running"
+  exit 0
+fi
+
+if ! command -v tmux >/dev/null; then
+  echo "tmux is not installed: sudo apt install tmux"
+  exit 1
+fi
+
+if tmux has-session -t "$SESSION" 2>/dev/null; then
+  echo "session '$SESSION' is already running: attaching"
+  exec tmux attach -t "$SESSION"
+fi
+
+run() {  # run <window> <command>: open a window and type the command into it
+  tmux new-window -t "$SESSION" -n "$1"
+  tmux send-keys -t "$SESSION:$1" "$SETUP && $2" C-m
+}
+
+# 0: MoveIt (simulated arm, joint states, move_group)
+tmux new-session -d -s "$SESSION" -n moveit
+tmux send-keys -t "$SESSION:moveit" "$SETUP && ros2 launch jetcobot_moveit demo.launch.py use_rviz:=false" C-m
+
+# 1: driver, started once MoveIt publishes joint states.
+#    The real arm moves to the simulated pose as soon as this starts: keep clear.
+run driver "$(wait_for_topic /joint_states) && echo 'starting $DRIVER: the arm will move' && ros2 run jetcobot_driver $DRIVER"
+
+# 2: camera
+run camera "ros2 run usb_cam usb_cam_node_exe --ros-args -p video_device:=$VIDEO_DEVICE"
+
+# 3: tf frames
+#    camera_link -> camera_optical_frame: ROS optical convention (+z forward, +y down).
+#    base_link -> scan_world: 180 deg about x. With the arm hanging from the ceiling,
+#    base_link's z points to the floor; scan_world's z points up, so the view plan
+#    ("elevation above the plant") keeps its meaning. Use base_frame: scan_world.
+run tf "ros2 run tf2_ros static_transform_publisher --roll -1.5708 --yaw -1.5708 --frame-id camera_link --child-frame-id camera_optical_frame & ros2 run tf2_ros static_transform_publisher --roll 3.14159265 --frame-id base_link --child-frame-id scan_world; wait"
+
+# 4: scan shell (nothing runs automatically)
+run scan "cd ~/jetcobot_ws && clear && cat <<'EOF'
+Robot environment is starting in windows 0-3 (Ctrl-b 0..3 to check them).
+
+  ros2 node list --no-daemon                   # expect move_group, mycobot_receiver, usb_cam, ...
+  ros2 run tf2_ros tf2_echo scan_world camera_optical_frame
+
+  ros2 run capture scan --config $CONFIG --reach-map
+  ros2 run capture scan --config $CONFIG --check-reach
+  ros2 run capture scan --config $CONFIG
+EOF"
+
+tmux select-window -t "$SESSION:scan"
+exec tmux attach -t "$SESSION"
