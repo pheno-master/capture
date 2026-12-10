@@ -15,6 +15,9 @@ SESSION=robot
 
 # --- settings: adjust to your setup ------------------------------------------
 DRIVER=sync_plan                 # or sync_plan_nx: the one that worked in the smoke test
+GRIPPER=100                      # gripper opening set before the driver starts (0-100, 100 = open); empty = leave as is
+ARM_PORT=/dev/ttyUSB0            # serial port and baud rate of the arm (same as jetcobot_driver's defaults)
+ARM_BAUD=1000000
 VIDEO_DEVICE=/dev/video0
 ROS_DOMAIN=""                    # set a number (e.g. 0) only if your terminals need it
 CONFIG=~/jetcobot_ws/src/capture/config/scan_ceiling.yaml
@@ -56,7 +59,14 @@ tmux send-keys -t "$SESSION:moveit" "$SETUP && ros2 launch jetcobot_moveit demo.
 
 # 1: driver, started once MoveIt publishes joint states.
 #    The real arm moves to the simulated pose as soon as this starts: keep clear.
-run driver "$(wait_for_topic /joint_states) && echo 'starting $DRIVER: the arm will move' && ros2 run jetcobot_driver $DRIVER"
+GRIPPER_CMD=""
+if [ -n "$GRIPPER" ]; then
+  # Sets the gripper through pymycobot, the library jetcobot_driver itself uses.
+  # It needs the serial port, so it runs before the driver takes the port over;
+  # the driver only moves the six arm joints, so the gripper keeps this opening.
+  GRIPPER_CMD="python3 -c \"import time; from pymycobot.mycobot import MyCobot; mc = MyCobot('$ARM_PORT', $ARM_BAUD); time.sleep(0.5); mc.set_gripper_value($GRIPPER, 50); time.sleep(1.5); print('gripper set to $GRIPPER, arm reports', mc.get_gripper_value())\"; "
+fi
+run driver "$(wait_for_topic /joint_states) && ${GRIPPER_CMD}echo 'starting $DRIVER: the arm will move' && ros2 run jetcobot_driver $DRIVER"
 
 # 2: camera
 run camera "ros2 run usb_cam usb_cam_node_exe --ros-args -p video_device:=$VIDEO_DEVICE"
