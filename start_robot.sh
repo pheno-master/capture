@@ -64,7 +64,7 @@ if [ -n "$GRIPPER" ]; then
   # Sets the gripper through pymycobot, the library jetcobot_driver itself uses.
   # It needs the serial port, so it runs before the driver takes the port over;
   # the driver only moves the six arm joints, so the gripper keeps this opening.
-  GRIPPER_CMD="python3 -c \"import time; from pymycobot.mycobot import MyCobot; mc = MyCobot('$ARM_PORT', $ARM_BAUD); time.sleep(0.5); mc.set_gripper_value($GRIPPER, 50); time.sleep(1.5); print('gripper set to $GRIPPER, arm reports', mc.get_gripper_value())\"; "
+  GRIPPER_CMD="python3 -c \"import time; from pymycobot.mycobot import MyCobot; mc = MyCobot('$ARM_PORT', $ARM_BAUD); time.sleep(1.0); mc.set_gripper_value($GRIPPER, 50); time.sleep(3.0); print('gripper set to $GRIPPER, arm reports', mc.get_gripper_value())\"; "
 fi
 run driver "$(wait_for_topic /joint_states) && ${GRIPPER_CMD}echo 'starting $DRIVER: the arm will move' && ros2 run jetcobot_driver $DRIVER"
 
