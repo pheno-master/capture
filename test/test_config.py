@@ -57,3 +57,24 @@ park: {enabled: true, joints: {j1: 0.1, j3: 0.2}}
         load_config(p)
     p.write_text(p.read_text().replace("j3: 0.2", "j2: 0.2"))
     assert load_config(p).park.joints == {"j1": 0.1, "j2": 0.2}
+
+
+def test_route_and_obstacle_settings(tmp_path):
+    from capture.core.config import MotionSettings, ObstacleSettings, sweep_joint
+    with pytest.raises(ValueError, match="motion.route"):
+        MotionSettings(route="teleport")
+    with pytest.raises(ValueError):
+        ObstacleSettings(radius=0)
+    p = tmp_path / "c.yaml"
+    p.write_text("""
+output_root: /tmp
+plant_id: p
+views: {center: [0, 0, -0.5], radius: 0.2}
+ros: {arm_joints: [j1, j2]}
+obstacle: {enabled: true, center: [0, 0, -0.6], radius: 0.15, height: 0.25}
+""")
+    cfg = load_config(p)
+    assert cfg.obstacle.center == (0, 0, -0.6) and sweep_joint(cfg) == "j1"
+    p.write_text(p.read_text() + "motion: {sweep_joint: j9}\n")
+    with pytest.raises(ValueError, match="sweep_joint"):
+        load_config(p)

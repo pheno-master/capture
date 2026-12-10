@@ -21,17 +21,30 @@ plant_id: ceiling_test
 notes: "arm mounted upside-down above the plant"
 
 views:
-  center: [0.0, 0.0, -0.50]
+  center: [0.0, 0.0, -0.50]        # MEASURE: canopy centre in scan_world (m)
   radius: 0.22                      # ignored when radii is set
-  elevations_deg: [35, 42, 50]
+  elevations_deg: [35, 42, 50]      # validated with --reach-table / --check-reach (22/22)
   radii: [0.24, 0.22, 0.22]
   views_per_ring: [8, 8, 6]
   azimuth_range_deg: [0, 360]
   up: [0, 0, 1]
-  serpentine: true
+  serpentine: true                  # only used with motion.route: direct
 
 motion:
-  roll_candidates_deg: [180, 90, -90, 0]
+  roll_candidates_deg: [180, 90, -90, 0]   # 180° first: the only roll that works for the low ring
+  route: sweep                      # plan all joint configurations first; ring by ring from the park pose
+  sweep_joint: ""                   # empty = first of ros.arm_joints (the base joint)
+  max_joint_step_rad: 1.2           # --plan-route flags planned moves larger than this
+
+obstacle:
+  # The plant as a cylinder in MoveIt: motions go around it, views inside it are rejected.
+  # MEASURE the plant: top = highest leaf + ~2 cm; radius = widest leaf spread + ~2 cm.
+  # The top must stay below the lowest camera (ring 1 is at z = -0.362) by a few cm.
+  enabled: true
+  center: [0.0, 0.0, -0.575]       # cylinder centre in scan_world: here the top is at -0.40
+  radius: 0.18
+  height: 0.33
+  planning_frame: base_link        # robot model link the obstacle is stored relative to
 
 park:
   enabled: true

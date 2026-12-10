@@ -42,6 +42,29 @@ class RosSettings:
 @dataclass(frozen=True)
 class MotionSettings:
     roll_candidates_deg: tuple[float, ...] = (0.0, 90.0, -90.0, 180.0)
+    route: str = "sweep"  # "sweep": plan all joint configurations first (see core/route.py); "direct": IK per view
+    sweep_joint: str = ""  # joint the route sweeps around the plant; empty = first of ros.arm_joints
+    max_joint_step_rad: float = 1.2  # warn about planned moves where one joint turns more than this
+
+    def __post_init__(self) -> None:
+        if self.route not in ("sweep", "direct"):
+            raise ValueError(f"motion.route must be 'sweep' or 'direct', got {self.route!r}")
+
+
+@dataclass(frozen=True)
+class ObstacleSettings:
+    """The plant as a vertical cylinder in MoveIt's planning scene, so motions
+    go around it and views that would put the arm inside it are rejected."""
+
+    enabled: bool = False
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0)  # cylinder centre in ros.base_frame (m)
+    radius: float = 0.18
+    height: float = 0.30
+    planning_frame: str = "base_link"  # a link of the robot model; the obstacle is stored relative to it
+
+    def __post_init__(self) -> None:
+        if self.radius <= 0 or self.height <= 0:
+            raise ValueError("obstacle radius and height must be positive")
 
 
 @dataclass(frozen=True)
@@ -66,9 +89,12 @@ class ScanConfig:
     ros: RosSettings = field(default_factory=RosSettings)
     motion: MotionSettings = field(default_factory=MotionSettings)
     park: ParkSettings = field(default_factory=ParkSettings)
+    obstacle: ObstacleSettings = field(default_factory=ObstacleSettings)
     notes: str = ""
 
     def __post_init__(self) -> None:
+        if self.motion.sweep_joint and self.ros.arm_joints and self.motion.sweep_joint not in self.ros.arm_joints:
+            raise ValueError(f"motion.sweep_joint {self.motion.sweep_joint!r} is not in ros.arm_joints")
         if self.park.enabled and self.ros.arm_joints:
             unknown = set(self.park.joints) - set(self.ros.arm_joints)
             if unknown:
@@ -111,6 +137,15 @@ def load_config(path: Path) -> ScanConfig:
 def config_to_dict(cfg: Any) -> dict[str, Any]:
     """For storing the exact configuration of a scan in metadata.json."""
     return dataclasses.asdict(cfg)
+
+
+def sweep_joint(cfg: ScanConfig) -> str:
+    """The joint the route sweeps around the plant (default: the base joint)."""
+    if cfg.motion.sweep_joint:
+        return cfg.motion.sweep_joint
+    if not cfg.ros.arm_joints:
+        raise ValueError("the sweep route needs ros.arm_joints")
+    return cfg.ros.arm_joints[0]
 
 
 def scan_dir_name(plant_id: str, created: datetime) -> str:

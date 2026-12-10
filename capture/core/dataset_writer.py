@@ -50,6 +50,11 @@ class DatasetWriter:
         self._failures.append(failure)
         self._write_metadata()
 
+    def add_metadata(self, key: str, value: Any) -> None:
+        """Store extra information (e.g. the planned route) in metadata.json."""
+        self._metadata[key] = value
+        self._write_metadata()
+
     def finalize(self, summary: ScanSummary) -> None:
         self._metadata["summary"] = summary.to_dict()
         self._write_metadata()

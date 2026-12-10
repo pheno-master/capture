@@ -75,3 +75,9 @@ def test_cv2_writer_writes_png(tmp_path):
     img = np.random.default_rng(0).integers(0, 255, (10, 12, 3), dtype=np.uint8)
     Cv2ImageWriter().write(tmp_path / "a" / "x.png", img)
     assert np.array_equal(cv2.imread(str(tmp_path / "a" / "x.png")), img)
+
+
+def test_add_metadata(tmp_path, intrinsics):
+    w = DatasetWriter(tmp_path, intrinsics, MemoryImageWriter())
+    w.add_metadata("route", [{"order": 0, "view_index": 3}])
+    assert load_dataset(tmp_path).metadata["route"] == [{"order": 0, "view_index": 3}]

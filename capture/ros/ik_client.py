@@ -32,10 +32,12 @@ class IkClient:
     def wait_for_service(self, timeout_s: float) -> bool:
         return self._client.wait_for_service(timeout_sec=timeout_s)
 
-    def solve(self, T_world_ee: np.ndarray) -> dict[str, float] | None:
-        """Arm joint positions that put ee_link at T_world_ee (collision-free),
-        or None if no attempt found one."""
-        for seed in ik_seeds(self._joints, self._attempts, self._limit, self._rng):
+    def solve(self, T_world_ee: np.ndarray, seed: dict[str, float] | None = None) -> dict[str, float] | None:
+        """Arm joint positions that put ee_link at T_world_ee (collision-free,
+        including any obstacles in the planning scene), or None if no attempt
+        found one. The first attempt starts from `seed`, or from the current
+        state if None."""
+        for seed in ik_seeds(self._joints, self._attempts, self._limit, self._rng, first=seed):
             response = self._call(self._request(T_world_ee, seed))
             if response is not None and response.error_code.val == MoveItErrorCodes.SUCCESS:
                 js = response.solution.joint_state

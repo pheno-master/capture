@@ -19,14 +19,15 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
 from ..core.capture import FrameCapturer
-from ..core.config import ScanConfig, load_config, scan_dir_name, scan_metadata
+from ..core.config import ScanConfig, load_config, scan_dir_name, scan_metadata, sweep_joint
 from ..core.dataset_writer import DatasetWriter
 from ..core.image_io import Cv2ImageWriter
-from ..core.geometry import camera_target_to_ee_target
+from ..core.geometry import camera_target_to_ee_target, make_transform
 from ..core.motion import RollSearchMover, roll_about_optical_axis
 from ..core.parking import JointParker, parse_joint_assignments
+from ..core.route import Route, RouteMover, plan_route
 from ..core.session import ScanSession
-from ..core.views import hemisphere_views, shell_poses
+from ..core.views import hemisphere_rings, hemisphere_views, shell_poses
 from .clock import RosClock
 from .image_source import RosImageSource
 from .joint_source import RosJointSource
@@ -49,6 +50,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--goto-joints", metavar="NAME=RAD,...",
                    help="move the arm to these joint positions and exit (to try out a park pose)")
     p.add_argument("--park", action="store_true", help="move the arm to the configured park pose and exit")
+    p.add_argument("--plan-route", action="store_true",
+                   help="plan the scan route with the plant obstacle and print it (the arm does not move)")
     return p.parse_args(argv)
 
 
@@ -233,6 +236,79 @@ def reach_table(node: Node, cfg: ScanConfig) -> None:
     print(f"\n{n} = reachable all the way round; '.' = not at all")
 
 
+def build_obstacle(node: Node, cfg: ScanConfig, poses: TfPoseSource, clock: RosClock):
+    """The plant cylinder for move_group's planning scene, or None if disabled."""
+    o = cfg.obstacle
+    if not o.enabled:
+        return None
+    from .planning_scene import PlanningSceneObstacle
+
+    T_planning_base = wait_for(lambda: poses.static_transform(o.planning_frame, cfg.ros.base_frame),
+                               f"tf {o.planning_frame} <- {cfg.ros.base_frame}", STARTUP_TIMEOUT_S, clock)
+    T_planning_cylinder = T_planning_base @ make_transform(np.eye(3), np.asarray(o.center, float))
+    obstacle = PlanningSceneObstacle(node, o.planning_frame, T_planning_cylinder, o.radius, o.height)
+    if not obstacle.wait_for_service(STARTUP_TIMEOUT_S):
+        raise RuntimeError("no /apply_planning_scene service: is move_group running?")
+    return obstacle
+
+
+def current_arm_joints(cfg: ScanConfig, joints: RosJointSource, clock: RosClock) -> dict[str, float]:
+    positions = wait_for(lambda: joints.joint_positions() or None, cfg.ros.joint_states_topic, STARTUP_TIMEOUT_S, clock)
+    return {n: positions[n] for n in cfg.ros.arm_joints}
+
+
+def plan_scan_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: dict[str, float]) -> Route:
+    """Plan every view's joint configuration (with any obstacle already in the scene)."""
+    ik = build_ik(node, cfg)
+    if ik is None:
+        raise RuntimeError("motion.route: sweep needs ros.arm_joints")
+
+    def solve(T_world_cam: np.ndarray, seed):
+        return ik.solve(camera_target_to_ee_target(T_world_cam, T_ee_cam), seed)
+
+    return plan_route(hemisphere_rings(cfg.views), solve, start, cfg.motion.roll_candidates_deg, sweep_joint(cfg))
+
+
+def print_route(route: Route, cfg: ScanConfig) -> None:
+    sj = sweep_joint(cfg)
+    limit = cfg.motion.max_joint_step_rad
+    print(f"\n{'step':>4} {'view':>4} {'ring':>4}  {'camera position (m)':^26}  {sj + ' [deg]':>14}  largest joint move")
+    for i, (step, move) in enumerate(zip(route.steps, route.joint_steps())):
+        x, y, z = step.T_world_cam[:3, 3]
+        flag = "  <-- large move" if move > limit else ""
+        print(f"{i:4d} {step.view_index:4d} {step.ring:4d}  ({x:+.3f}, {y:+.3f}, {z:+.3f})  "
+              f"{np.degrees(step.joints[sj]):14.1f}  {np.degrees(move):6.1f} deg{flag}")
+    print(f"\n{len(route.steps)} views in the route", end="")
+    print(f"; unreachable (no collision-free IK): {list(route.unreachable)}" if route.unreachable else "")
+
+
+def with_obstacle(obstacle, fn):
+    """Run fn with the plant obstacle in the planning scene, removing it afterwards."""
+    if obstacle is not None and not obstacle.add():
+        raise RuntimeError("could not add the plant obstacle to the planning scene")
+    try:
+        return fn()
+    finally:
+        if obstacle is not None:
+            obstacle.remove()
+
+
+def plan_route_only(node: Node, cfg: ScanConfig) -> None:
+    """--plan-route: the route the scan would take, without moving the arm.
+    It starts from the park pose if one is configured, otherwise from the
+    current pose."""
+    clock = RosClock(node)
+    poses = TfPoseSource(node, cfg.ros.base_frame, cfg.ros.camera_frame, cfg.ros.tf_timeout_s)
+    T_ee_cam = wait_for(lambda: poses.static_transform(cfg.ros.ee_link, cfg.ros.camera_frame),
+                        f"tf {cfg.ros.ee_link} <- {cfg.ros.camera_frame}", STARTUP_TIMEOUT_S, clock)
+    start = current_arm_joints(cfg, RosJointSource(node, cfg.ros.joint_states_topic), clock)
+    if cfg.park.enabled:
+        start.update(cfg.park.joints)
+    obstacle = build_obstacle(node, cfg, poses, clock)
+    route = with_obstacle(obstacle, lambda: plan_scan_route(node, cfg, T_ee_cam, start))
+    print_route(route, cfg)
+
+
 def run_scan(node: Node, cfg: ScanConfig) -> Path:
     clock = RosClock(node)
     images = RosImageSource(node, cfg.ros.image_topic, cfg.ros.camera_info_topic)
@@ -245,29 +321,51 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
     T_ee_cam: np.ndarray = wait_for(lambda: poses.static_transform(cfg.ros.ee_link, cfg.ros.camera_frame),
                                     f"hand–eye tf {cfg.ros.ee_link} <- {cfg.ros.camera_frame}",
                                     STARTUP_TIMEOUT_S, clock)
-
     robot_mover = build_mover(node, cfg, T_ee_cam)
-    mover = RollSearchMover(robot_mover, cfg.motion.roll_candidates_deg)
-    capturer = FrameCapturer(images, poses, joints, clock, cfg.capture)
-
-    created = datetime.now()
-    out_dir = Path(cfg.output_root) / scan_dir_name(cfg.plant_id, created)
-    writer = DatasetWriter(out_dir, intrinsics, Cv2ImageWriter(), metadata=scan_metadata(cfg, created))
+    sweep = cfg.motion.route == "sweep"
+    if (sweep or cfg.park.enabled) and not hasattr(robot_mover, "move_joints"):
+        raise RuntimeError("the sweep route and parking need ros.mover: move_group")
 
     parker, before_views = None, None
     if cfg.park.enabled:
-        if not hasattr(robot_mover, "move_joints"):
-            raise RuntimeError("parking needs ros.mover: move_group")
         parker = JointParker(robot_mover, cfg.park.joints)
         if cfg.park.wait_for_enter:
-            before_views = lambda: input("\nArm parked. Place the plant, then press Enter to start the scan... ")
+            before_views = lambda: input("\nArm parked, route planned. Place the plant, then press Enter... ")
+        # Park before the obstacle exists: the arm may start (home pose) inside it.
+        if not parker.park():
+            raise RuntimeError("could not move to the park pose")
+    obstacle = build_obstacle(node, cfg, poses, clock)
 
-    summary = ScanSession(mover, capturer, writer, clock, parker=parker,
-                          before_views=before_views).run(hemisphere_views(cfg.views))
-    writer.finalize(summary)
-    node.get_logger().info(
-        f"captured {summary.captured}/{summary.planned} views in {summary.total_time_s:.1f} s -> {out_dir}")
-    return out_dir
+    def scan() -> Path:
+        route = None
+        if sweep:
+            route = plan_scan_route(node, cfg, T_ee_cam, current_arm_joints(cfg, joints, clock))
+            print_route(route, cfg)
+            if not route.steps:
+                raise RuntimeError("no reachable views: nothing to scan")
+            views, mover = [s.T_world_cam for s in route.steps], RouteMover(route, robot_mover)
+        else:
+            views, mover = hemisphere_views(cfg.views), RollSearchMover(robot_mover, cfg.motion.roll_candidates_deg)
+
+        created = datetime.now()
+        out_dir = Path(cfg.output_root) / scan_dir_name(cfg.plant_id, created)
+        writer = DatasetWriter(out_dir, intrinsics, Cv2ImageWriter(), metadata=scan_metadata(cfg, created))
+        if route is not None:  # failure indices in the summary refer to "order" here
+            writer.add_metadata("route", [{"order": i, "view_index": s.view_index, "ring": s.ring}
+                                          for i, s in enumerate(route.steps)])
+            writer.add_metadata("unreachable_views", list(route.unreachable))
+
+        capturer = FrameCapturer(images, poses, joints, clock, cfg.capture)
+        summary = ScanSession(mover, capturer, writer, clock, parker=parker,
+                              before_views=before_views).run(views)
+        if route is not None:
+            summary.planned += len(route.unreachable)
+        writer.finalize(summary)
+        node.get_logger().info(
+            f"captured {summary.captured}/{summary.planned} views in {summary.total_time_s:.1f} s -> {out_dir}")
+        return out_dir
+
+    return with_obstacle(obstacle, scan)
 
 
 def init_ros_keeping_ctrl_c() -> None:
@@ -301,6 +399,8 @@ def main(argv: list[str] | None = None) -> None:
             print_joints(node, cfg)
         elif args.goto_joints:
             goto_joints(node, cfg, parse_joint_assignments(args.goto_joints))
+        elif args.plan_route:
+            plan_route_only(node, cfg)
         elif args.park:
             if not cfg.park.joints:
                 raise RuntimeError("no park.joints in the config")
