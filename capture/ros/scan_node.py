@@ -750,9 +750,13 @@ def main(argv: list[str] | None = None) -> None:
         else:
             run_scan(node, cfg)
     finally:
-        executor.shutdown()
+        # Stop the spinning thread before tearing ROS down: shutting down while it still runs
+        # aborted the process ("terminate called without an active exception", exit code 134)
+        # after the work was done.
+        executor.shutdown(timeout_sec=2.0)
+        spinner.join(timeout=2.0)
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == "__main__":

@@ -71,6 +71,8 @@ tmux send-keys -t "$SESSION:moveit" "$SETUP && ros2 launch jetcobot_moveit demo.
 #    MoveIt's simulated arm is set there directly, without planning (--set-sim-joints; MoveIt planning
 #    refused some real poses). Nothing real moves: the driver is not running yet, and --set-sim-joints
 #    refuses to run while any program holds the arm's port.
+#    Success is judged by its "simulated arm set" line, not its exit code: ROS sometimes aborts while
+#    shutting down after the work is done.
 #    The driver only starts if that worked; then both arms agree and nothing jumps.
 GRIPPER_CMD=""
 if [ -n "$GRIPPER" ]; then
@@ -80,7 +82,7 @@ if [ -n "$GRIPPER" ]; then
   GRIPPER_CMD="python3 -c \"import time; from pymycobot.mycobot import MyCobot; mc = MyCobot('$ARM_PORT', $ARM_BAUD); time.sleep(1.0); mc.set_gripper_value($GRIPPER, 50); time.sleep(3.0); print('gripper set to $GRIPPER, arm reports', mc.get_gripper_value())\"; "
 fi
 READ_ARM_CMD="python3 -c \"import time; from pymycobot.mycobot import MyCobot; mc = MyCobot('$ARM_PORT', $ARM_BAUD); time.sleep(1.0); r = next((v for v in ((time.sleep(0.2), mc.get_radians())[1] for _ in range(25)) if isinstance(v, list) and len(v) == 6), None); print(','.join('%d_Joint=%.4f' % (i + 1, x) for i, x in enumerate(r)) if r else '')\""
-ALIGN_CMD="POSE=\$($READ_ARM_CMD) && [ -n \"\$POSE\" ] && echo \"real arm: \$POSE\" && ros2 run capture scan --config $CONFIG --set-sim-joints \"\$POSE\" --arm-port $ARM_PORT"
+ALIGN_CMD="POSE=\$($READ_ARM_CMD) && [ -n \"\$POSE\" ] && echo \"real arm: \$POSE\" && ros2 run capture scan --config $CONFIG --set-sim-joints \"\$POSE\" --arm-port $ARM_PORT 2>&1 | tee /dev/stderr | grep -q 'simulated arm set'"
 run driver "$(wait_for_topic /joint_states) && sleep 5 && ${GRIPPER_CMD}if $ALIGN_CMD; then echo 'MoveIt matches the real arm: starting $DRIVER'; ros2 run jetcobot_driver $DRIVER; else echo 'could not read the real arm or move MoveIt to it: the driver was NOT started, the arm will not move. Check the arm power and cable, then ./start_robot.sh stop and start again.'; fi"
 
 # 2: camera
