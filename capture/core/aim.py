@@ -123,8 +123,20 @@ class AutoAimResult:
     wrist_change_rad: float  # total change of the varied joints from the start pose
 
 
+def _bounds_arrays(vary: Sequence[str], bounds) -> tuple[np.ndarray, np.ndarray]:
+    """`bounds` is either one symmetric limit (rad) or {joint: (lower, upper)}."""
+    if isinstance(bounds, (int, float)):
+        return np.full(len(vary), -float(bounds)), np.full(len(vary), float(bounds))
+    return np.array([bounds[j][0] for j in vary], float), np.array([bounds[j][1] for j in vary], float)
+
+
+def _outside(x: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> float:
+    """How far x lies outside [lo, hi] (0 if inside)."""
+    return float(np.sum(np.maximum(lo - x, 0) + np.maximum(x - hi, 0)))
+
+
 def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequence[float],
-             limit_rad: float, evals_per_start: int | None = None,
+             bounds, evals_per_start: int | None = None,
              target: AimTarget | None = None) -> AutoAimResult | None:
     """Find positions of the `vary` joints that point the camera at `center`
     (and, with a `target`, put it at that direction, elevation and distance),
@@ -140,6 +152,7 @@ def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequen
     """
     if evals_per_start is None:
         evals_per_start = 60 * len(vary)
+    lo, hi = _bounds_arrays(vary, bounds)
     start = dict(start)
     x_start = np.array([start[j] for j in vary])
 
@@ -147,8 +160,8 @@ def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequen
         return {**start, **{j: float(v) for j, v in zip(vary, x)}}
 
     def cost(x: np.ndarray) -> float:
-        if np.any(np.abs(x) > limit_rad):
-            return 1e6 + float(np.sum(np.abs(x)))  # outside the joint limits
+        if _outside(x, lo, hi) > 0:
+            return 1e6 + _outside(x, lo, hi)  # outside the joint limits
         T = fk(joints_of(x))
         if T is None:
             return 1e6
@@ -161,8 +174,10 @@ def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequen
     for combo in np.array(np.meshgrid(*[offsets] * wrist)).T.reshape(-1, wrist):
         x0 = x_start.copy()
         x0[-wrist:] += combo
-        if np.all(np.abs(x0) <= limit_rad):
+        if _outside(x0, lo, hi) == 0:
             starts.append(x0)
+    if not starts:  # start pose outside the limits: begin from its nearest point inside them
+        starts.append(np.clip(x_start, lo, hi))
 
     best = None
     for x0 in starts:
@@ -177,14 +192,14 @@ def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequen
 
 
 def global_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequence[float],
-               limit_rad: float, target: AimTarget | None = None, samples: int = 3000,
+               bounds, target: AimTarget | None = None, samples: int = 3000,
                refine: int = 8, rng: np.random.Generator | None = None,
                progress=None) -> list[AutoAimResult]:
     """Search the whole joint range for poses that aim the camera at `center`.
 
     Unlike auto_aim, which refines from the start pose and from half turns of
     the wrist, this samples `samples` random configurations of the `vary`
-    joints uniformly within +-limit_rad, then refines the `refine` most
+    joints uniformly within their bounds, then refines the `refine` most
     promising ones with Nelder-Mead. It finds solutions in other arm
     configurations (elbow bent the other way, wrist flipped, ...) that a local
     search started near the given pose cannot reach.
@@ -194,6 +209,7 @@ def global_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequ
     `progress(done, total)` is called now and then during sampling.
     """
     rng = rng or np.random.default_rng(0)
+    lo, hi = _bounds_arrays(vary, bounds)
     start = dict(start)
     n = len(vary)
 
@@ -201,14 +217,14 @@ def global_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequ
         return {**start, **{j: float(v) for j, v in zip(vary, x)}}
 
     def cost(x: np.ndarray) -> float:
-        if np.any(np.abs(x) > limit_rad):
-            return 1e6 + float(np.sum(np.abs(x)))
+        if _outside(x, lo, hi) > 0:
+            return 1e6 + _outside(x, lo, hi)
         T = fk(joints_of(x))
         return 1e6 if T is None else aim_cost(aim_report(T, center), target)
 
     scored = []
     for i in range(samples):
-        x = rng.uniform(-limit_rad, limit_rad, n)
+        x = rng.uniform(lo, hi)
         scored.append((cost(x), x))
         if progress is not None and (i + 1) % 250 == 0:
             progress(i + 1, samples)

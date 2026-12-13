@@ -35,7 +35,10 @@ class RosSettings:
     ik_timeout_s: float = 0.05
     ik_fallback_seed: Mapping[str, float] = field(default_factory=dict)  # empty = home pose (all joints 0)
     model_frame: str = "base_link"  # a link of the robot model, used for forward kinematics (--auto-aim)
-    joint_limit_rad: float = 2.65  # |joint| limit used by --auto-aim (JetCobot: 153 deg = 2.67 rad)
+    joint_limit_rad: float = 2.65  # --auto-aim fallback for joints without a limit in the robot model
+    # --auto-aim normally uses each joint's limits from the robot model (URDF). Tighter limits here, e.g.
+    # {1_Joint: [-2.67, 2.67]} for a servo that cannot reach the model's limit, take precedence.
+    joint_limits_rad: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.mover not in ("move_group", "moveit_py"):

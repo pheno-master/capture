@@ -24,6 +24,7 @@ from ..core.config import ScanConfig, load_config, scan_dir_name, scan_metadata,
 from ..core.dataset_writer import DatasetWriter
 from ..core.image_io import Cv2ImageWriter
 from ..core.geometry import camera_target_to_ee_target, make_transform
+from ..core.limits import search_bounds, urdf_joint_limits
 from ..core.motion import RollSearchMover, roll_about_optical_axis
 from ..core.parking import JointParker, parse_joint_assignments
 from ..core.route import Route, RouteMover, SweepPath, plan_base_sweep, plan_route, plan_sweep_paths
@@ -369,6 +370,22 @@ def print_aim(r, center) -> None:
           f"(closest at z = {r.axis_height_m:+.3f} m)")
 
 
+def joint_search_bounds(node: Node, cfg: ScanConfig, vary: list[str]) -> dict[str, tuple[float, float]]:
+    """Per-joint search bounds: config overrides, else the robot model's limits
+    (from /robot_description), else ros.joint_limit_rad. Printed for checking."""
+    from .robot_model import fetch_robot_description
+
+    xml = fetch_robot_description(node)
+    model = urdf_joint_limits(xml) if xml else {}
+    if not model:
+        print(f"no joint limits from /robot_description: using +-{cfg.ros.joint_limit_rad:.2f} rad")
+    bounds = search_bounds(vary, model, cfg.ros.joint_limits_rad, cfg.ros.joint_limit_rad)
+    source = {j: "config" if j in cfg.ros.joint_limits_rad else ("model" if j in model else "fallback") for j in vary}
+    print("joint limits used: " + ", ".join(f"{j} [{lo:+.2f}, {hi:+.2f}] ({source[j]})"
+                                             for j, (lo, hi) in bounds.items()))
+    return bounds
+
+
 def parse_target(text: str | None) -> AimTarget | None:
     """'azimuth=-22,elevation=37,distance=0.23' (any subset) -> AimTarget."""
     if not text:
@@ -431,11 +448,11 @@ def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | No
         wanted = [f"{k} {v:g}" for k, v in (("direction", target.azimuth_deg), ("elevation", target.elevation_deg),
                                               ("distance", target.distance_m)) if v is not None]
         print(f"target: {', '.join(wanted)}")
+    bounds = joint_search_bounds(node, cfg, vary)
     if global_search:
-        print(f"global search over {', '.join(vary)} (|joint| <= {cfg.ros.joint_limit_rad:.2f} rad), "
-              f"{samples} samples; this can take a few minutes ...", flush=True)
+        print(f"global search over {', '.join(vary)}, {samples} samples; this can take a few minutes ...", flush=True)
         t0 = clock.now()
-        results = global_aim(fk, start, vary, center, cfg.ros.joint_limit_rad, target=target, samples=samples,
+        results = global_aim(fk, start, vary, center, bounds, target=target, samples=samples,
                              progress=lambda done, total: print(f"  {done}/{total} samples", flush=True))
         print(f"done in {clock.now() - t0:.0f} s")
         if not results:
@@ -453,9 +470,8 @@ def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | No
             goto_joints(node, cfg, result.joints)
         return
 
-    print(f"searching {', '.join(vary)} (|joint| <= {cfg.ros.joint_limit_rad:.2f} rad); "
-          f"this can take a minute ...", flush=True)
-    result = auto_aim(fk, start, vary, center, cfg.ros.joint_limit_rad, target=target)
+    print(f"searching {', '.join(vary)}; this can take a minute ...", flush=True)
+    result = auto_aim(fk, start, vary, center, bounds, target=target)
     if result is None:
         print("no wrist configuration within the joint limits could be evaluated")
         return

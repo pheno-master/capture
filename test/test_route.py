@@ -286,7 +286,7 @@ def test_auto_aim_points_the_camera_at_the_centre_within_limits():
     fk = _wrist_fk([0.2, 0.05, -0.33])
     start = {"j1": 0.0, "w4": 0.2, "w5": 0.3, "w6": 0.8}
     assert aim_report(fk(start), CENTER).off_target_deg > 30  # starts badly aimed
-    result = auto_aim(fk, start, ["w4", "w5", "w6"], CENTER, limit_rad=2.67)
+    result = auto_aim(fk, start, ["w4", "w5", "w6"], CENTER, bounds=2.67)
     assert result is not None
     assert result.report.off_target_deg < 1.0
     assert result.report.axis_miss_m < 0.005
@@ -298,7 +298,7 @@ def test_auto_aim_respects_tight_limits():
     from capture.core.aim import auto_aim
 
     fk = _wrist_fk([0.2, 0.05, -0.33])
-    result = auto_aim(fk, {"w4": 0.0, "w5": 0.0, "w6": 0.0}, ["w4", "w5", "w6"], CENTER, limit_rad=0.5)
+    result = auto_aim(fk, {"w4": 0.0, "w5": 0.0, "w6": 0.0}, ["w4", "w5", "w6"], CENTER, bounds=0.5)
     assert result is None or all(abs(result.joints[j]) <= 0.5 for j in ("w4", "w5", "w6"))
 
 
@@ -316,7 +316,7 @@ def test_auto_aim_with_a_target_position():
 
     start = {"a": 0.3, "e": 0.9, "w4": 0.2, "w5": 0.3, "w6": 0.8}
     target = AimTarget(azimuth_deg=-22.0, elevation_deg=37.0, distance_m=0.23)
-    result = auto_aim(fk, start, ["a", "e", "w4", "w5", "w6"], CENTER, limit_rad=2.65, target=target)
+    result = auto_aim(fk, start, ["a", "e", "w4", "w5", "w6"], CENTER, bounds=2.65, target=target)
     r = result.report
     assert r.off_target_deg < 1.0
     assert abs(r.azimuth_deg - -22.0) < 1.0 and abs(r.elevation_deg - 37.0) < 1.0
@@ -336,7 +336,7 @@ def test_global_aim_finds_a_far_away_solution():
     # start pointing far away from the target, on the wrong side
     start = {"a": 2.4, "e": 0.2, "w4": -2.0, "w5": 2.0, "w6": -1.5}
     target = AimTarget(azimuth_deg=-22.0, elevation_deg=37.0, distance_m=0.23)
-    results = global_aim(fk, start, ["a", "e", "w4", "w5", "w6"], CENTER, limit_rad=2.65,
+    results = global_aim(fk, start, ["a", "e", "w4", "w5", "w6"], CENTER, bounds=2.65,
                          target=target, samples=1500, refine=6, rng=np.random.default_rng(1))
     best = results[0].report
     assert best.off_target_deg < 1.0
@@ -347,3 +347,37 @@ def test_global_aim_finds_a_far_away_solution():
     for i, r in enumerate(results):
         for s in results[i + 1:]:
             assert max(abs(r.joints[j] - s.joints[j]) for j in ("a", "e", "w4", "w5", "w6")) > 0.5
+
+
+URDF = """<robot name="r">
+  <joint name="dummy_joint" type="fixed"/>
+  <joint name="1_Joint" type="revolute"><limit lower="-3.05" upper="3.05" effort="0" velocity="0"/></joint>
+  <joint name="2_Joint" type="revolute"><limit lower="-1.57" upper="1.57" effort="0" velocity="0"/></joint>
+  <joint name="wheel" type="continuous"/>
+</robot>"""
+
+
+def test_urdf_joint_limits_and_search_bounds():
+    from capture.core.limits import search_bounds, urdf_joint_limits
+
+    model = urdf_joint_limits(URDF)
+    assert model == {"1_Joint": (-3.05, 3.05), "2_Joint": (-1.57, 1.57)}
+    b = search_bounds(["1_Joint", "2_Joint", "3_Joint"], model, {"1_Joint": [-2.67, 2.67]}, fallback=1.0)
+    assert b["1_Joint"] == (-2.67, 2.67)                   # override from the config
+    assert b["2_Joint"] == pytest.approx((-1.55, 1.55))    # model limit with the safety margin
+    assert b["3_Joint"] == (-1.0, 1.0)                     # not in the model: fallback
+    with pytest.raises(ValueError):
+        search_bounds(["1_Joint"], model, {"1_Joint": [1.0, -1.0]}, fallback=1.0)
+
+
+def test_auto_aim_respects_per_joint_bounds():
+    from capture.core.aim import global_aim
+
+    fk = _wrist_fk([0.2, 0.05, -0.33])
+    bounds = {"w4": (-1.55, 1.55), "w5": (-3.03, 3.03), "w6": (-1.55, 1.55)}
+    results = global_aim(fk, {"w4": 0.0, "w5": 0.0, "w6": 0.0}, ["w4", "w5", "w6"], CENTER, bounds=bounds,
+                         samples=800, refine=4, rng=np.random.default_rng(2))
+    assert results and results[0].report.off_target_deg < 1.0
+    for r in results:
+        for j, (lo, hi) in bounds.items():
+            assert lo <= r.joints[j] <= hi
