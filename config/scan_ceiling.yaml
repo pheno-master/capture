@@ -48,7 +48,7 @@ motion:
     transit_via_park: true
     paths:
       - {ring: 0, min_deg: -95, max_deg: 95, views: 7,
-         joints: {2_Joint: 0.0, 3_Joint: 0.0, 4_Joint: 0.0, 5_Joint: 0.0, 6_Joint: 0.0}}   # FILL IN: low ring, A
+         joints: {2_Joint: 1.1985, 3_Joint: -0.4029, 4_Joint: -0.1984, 5_Joint: 0.3012, 6_Joint: 0.7999}}
       - {ring: 0, min_deg: -95, max_deg: 95, views: 7,
          joints: {2_Joint: 0.0, 3_Joint: 0.0, 4_Joint: 0.0, 5_Joint: 0.0, 6_Joint: 0.0}}   # FILL IN: low ring, B
       - {ring: 1, min_deg: -95, max_deg: 95, views: 7,
@@ -71,9 +71,15 @@ obstacle:
   planning_frame: base_link        # robot model link the obstacle is stored relative to
 
 park:
-  enabled: false                    # set true once the joints below are tested with --park
-  wait_for_enter: true              # after parking: place the plant, then press Enter
-  joints: {}                        # FILL IN: from --print-joints, e.g. {joint1: 0.0, joint2: -1.2, ...}
+  enabled: true
+  wait_for_enter: true
+  joints:
+    1_Joint: 0.0
+    2_Joint: 1.5
+    3_Joint: -0.25
+    4_Joint: -0.3
+    5_Joint: 0.2
+    6_Joint: 0.0
 
 capture:
   settle_time_s: 1.5
