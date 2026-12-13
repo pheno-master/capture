@@ -48,10 +48,12 @@ motion:
         views: 8
         azimuth_deg: [85, 275]
         joints: {2_Joint: 1.5353, 3_Joint: -1.3162, 4_Joint: 0.5096, 5_Joint: 0.2951, 6_Joint: 0.6225}
-      - ring: 2                     # planned: elevation 49.9 deg, distance 0.220 m, 0.0 deg off target
+      - ring: 2                     # searched again: the first A2 turned 6_Joint to -1.38 and pulled the cable
         views: 6
         azimuth_deg: [85, 275]
-        joints: {2_Joint: 1.5498, 3_Joint: -1.4806, 4_Joint: 0.8062, 5_Joint: 0.0999, 6_Joint: -1.3751}
+        aim: {elevation_deg: 50, distance_m: 0.22}
+        limits: {3_Joint: [-1.55, 0.0], 6_Joint: [0.3, 1.55]}   # elbow and wrist roll as on the other paths
+        joints: {2_Joint: 1.5353, 3_Joint: -1.3162, 4_Joint: 0.5096, 5_Joint: 0.2951, 6_Joint: 0.6225}
       # ---------------------------------------------------------------- side B
       - ring: 2                     # planned: elevation 50.0 deg, distance 0.220 m, 0.5 deg off target
         views: 6
@@ -95,6 +97,7 @@ capture:
   settle_time_s: 1.5
   image_timeout_s: 2.0
   max_sync_dt_s: 0.05
+  stop_after_failed_views: 2         # camera lost (e.g. cable pulled out): stop where the arm is, no parking
 
 ros:
   base_frame: scan_world            # z up; published by start_robot.sh
