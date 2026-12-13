@@ -18,7 +18,7 @@ import rclpy
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
-from ..core.aim import aim_report, auto_aim
+from ..core.aim import AimTarget, aim_report, auto_aim
 from ..core.capture import FrameCapturer
 from ..core.config import ScanConfig, load_config, scan_dir_name, scan_metadata, sweep_joint
 from ..core.dataset_writer import DatasetWriter
@@ -57,6 +57,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                    help="find wrist joints (the last three arm joints) that point the camera at views.center; "
                         "starts from --from-joints or the current pose; moves only with --apply")
     p.add_argument("--from-joints", metavar="NAME=RAD,...", help="start pose for --auto-aim")
+    p.add_argument("--target", metavar="azimuth=DEG,elevation=DEG,distance=M",
+                   help="with --auto-aim: where the camera should be relative to views.center (any subset)")
+    p.add_argument("--vary", metavar="JOINT,...",
+                   help="with --auto-aim: joints to adjust (default: the last three, or all but the base "
+                        "joint with --target)")
     p.add_argument("--apply", action="store_true", help="with --auto-aim: move the arm to the result")
     p.add_argument("--plan-route", action="store_true",
                    help="plan the scan route with the plant obstacle and print it (the arm does not move)")
@@ -361,8 +366,21 @@ def print_aim(r, center) -> None:
           f"(closest at z = {r.axis_height_m:+.3f} m)")
 
 
-def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | None, apply: bool) -> None:
-    """--auto-aim: wrist joints that aim the camera at views.center, via FK only."""
+def parse_target(text: str | None) -> AimTarget | None:
+    """'azimuth=-22,elevation=37,distance=0.23' (any subset) -> AimTarget."""
+    if not text:
+        return None
+    values = parse_joint_assignments(text)
+    unknown = set(values) - {"azimuth", "elevation", "distance"}
+    if unknown:
+        raise ValueError(f"--target: unknown key(s) {sorted(unknown)}; use azimuth, elevation, distance")
+    return AimTarget(values.get("azimuth"), values.get("elevation"), values.get("distance"))
+
+
+def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | None, apply: bool,
+                 target: AimTarget | None = None, vary: list[str] | None = None) -> None:
+    """--auto-aim: joints that aim the camera at views.center (optionally from
+    a target position), via forward kinematics only."""
     from .fk_client import FkClient
 
     if len(cfg.ros.arm_joints) < 4:
@@ -391,10 +409,19 @@ def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | No
     print("start pose:")
     print_aim(aim_report(T_start, center), center)
 
-    vary = list(cfg.ros.arm_joints[-3:])
-    print(f"searching {', '.join(vary)} (|joint| <= {cfg.ros.joint_limit_rad:.2f} rad); this takes a few seconds ...",
-          flush=True)
-    result = auto_aim(fk, start, vary, center, cfg.ros.joint_limit_rad)
+    if vary is None:
+        base = sweep_joint(cfg)
+        vary = [j for j in cfg.ros.arm_joints if j != base] if target else list(cfg.ros.arm_joints[-3:])
+    unknown = set(vary) - set(cfg.ros.arm_joints)
+    if unknown:
+        raise ValueError(f"--vary: joint(s) not in ros.arm_joints: {sorted(unknown)}")
+    if target:
+        wanted = [f"{k} {v:g}" for k, v in (("direction", target.azimuth_deg), ("elevation", target.elevation_deg),
+                                              ("distance", target.distance_m)) if v is not None]
+        print(f"target: {', '.join(wanted)}")
+    print(f"searching {', '.join(vary)} (|joint| <= {cfg.ros.joint_limit_rad:.2f} rad); "
+          f"this can take a minute ...", flush=True)
+    result = auto_aim(fk, start, vary, center, cfg.ros.joint_limit_rad, target=target)
     if result is None:
         print("no wrist configuration within the joint limits could be evaluated")
         return
@@ -405,7 +432,8 @@ def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | No
     print(f"\n--goto-joints \"{goto}\"")
     print(f"\nas a base_sweep path template:\n         joints: {others}")
     if result.report.axis_miss_m > 0.02:
-        print("\n  -> still misses the axis by more than 20 mm: joints 1-3 may need a different pose")
+        hint = "try another start pose (--from-joints)" if target else "add --target to let joints 2-3 move too"
+        print(f"\n  -> still misses the axis by more than 20 mm: {hint}")
     if apply:
         goto_joints(node, cfg, result.joints)
 
@@ -518,7 +546,8 @@ def main(argv: list[str] | None = None) -> None:
         elif args.goto_joints:
             goto_joints(node, cfg, parse_joint_assignments(args.goto_joints))
         elif args.auto_aim:
-            run_auto_aim(node, cfg, parse_joint_assignments(args.from_joints) if args.from_joints else None, args.apply)
+            run_auto_aim(node, cfg, parse_joint_assignments(args.from_joints) if args.from_joints else None, args.apply,
+                         parse_target(args.target), args.vary.split(",") if args.vary else None)
         elif args.aim:
             show_aim(node, cfg)
         elif args.plan_route:

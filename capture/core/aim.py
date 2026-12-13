@@ -89,6 +89,34 @@ def _nelder_mead(f, x0: np.ndarray, step: float, max_evals: int) -> tuple[np.nda
 
 
 @dataclass(frozen=True)
+class AimTarget:
+    """Where the camera should be, relative to the plant centre (None = free)."""
+
+    azimuth_deg: float | None = None
+    elevation_deg: float | None = None
+    distance_m: float | None = None
+
+
+def _angle_diff(a: float, b: float) -> float:
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def aim_cost(report: AimReport, target: AimTarget | None) -> float:
+    """Degrees off target, plus how far the camera is from the target
+    position (1 deg of direction or elevation, or 1 cm of distance, count as
+    1 deg of aim error)."""
+    cost = report.off_target_deg
+    if target is not None:
+        if target.azimuth_deg is not None:
+            cost += _angle_diff(report.azimuth_deg, target.azimuth_deg)
+        if target.elevation_deg is not None:
+            cost += abs(report.elevation_deg - target.elevation_deg)
+        if target.distance_m is not None:
+            cost += 100.0 * abs(report.radius_m - target.distance_m)
+    return cost
+
+
+@dataclass(frozen=True)
 class AutoAimResult:
     joints: dict[str, float]
     report: AimReport
@@ -96,17 +124,22 @@ class AutoAimResult:
 
 
 def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequence[float],
-             limit_rad: float, evals_per_start: int = 120) -> AutoAimResult | None:
-    """Find positions of the `vary` joints (the wrist) that point the camera
-    at `center`, keeping all other joints as in `start`.
+             limit_rad: float, evals_per_start: int | None = None,
+             target: AimTarget | None = None) -> AutoAimResult | None:
+    """Find positions of the `vary` joints that point the camera at `center`
+    (and, with a `target`, put it at that direction, elevation and distance),
+    keeping all other joints as in `start`.
 
     `fk(joints) -> T_world_cam | None` gives the camera pose for a joint
     configuration. The camera's roll about its own optical axis is free, so
     several wrist configurations aim equally well; the search starts from the
-    current wrist and from half turns of each wrist joint (within the joint
-    limits), and returns the one that aims best, preferring the smallest wrist
-    motion. Returns None if no candidate could be evaluated.
+    start pose and from half turns of each of the last three `vary` joints
+    (the wrist), within the joint limits, and returns the best result,
+    preferring the smallest motion. Returns None if no candidate could be
+    evaluated.
     """
+    if evals_per_start is None:
+        evals_per_start = 60 * len(vary)
     start = dict(start)
     x_start = np.array([start[j] for j in vary])
 
@@ -119,13 +152,15 @@ def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequen
         T = fk(joints_of(x))
         if T is None:
             return 1e6
-        # aim error in degrees, plus a small preference for staying near the start
-        return aim_report(T, center).off_target_deg + 0.5 * float(np.sum(np.abs(x - x_start)))
+        # aim (and position) error in degrees, plus a small preference for staying near the start
+        return aim_cost(aim_report(T, center), target) + 0.5 * float(np.sum(np.abs(x - x_start)))
 
     offsets = (0.0, np.pi, -np.pi)
+    wrist = min(3, len(vary))  # half turns are tried on the last three joints only
     starts = []
-    for combo in np.array(np.meshgrid(*[offsets] * len(vary))).T.reshape(-1, len(vary)):
-        x0 = x_start + combo
+    for combo in np.array(np.meshgrid(*[offsets] * wrist)).T.reshape(-1, wrist):
+        x0 = x_start.copy()
+        x0[-wrist:] += combo
         if np.all(np.abs(x0) <= limit_rad):
             starts.append(x0)
 

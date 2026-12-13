@@ -300,3 +300,23 @@ def test_auto_aim_respects_tight_limits():
     fk = _wrist_fk([0.2, 0.05, -0.33])
     result = auto_aim(fk, {"w4": 0.0, "w5": 0.0, "w6": 0.0}, ["w4", "w5", "w6"], CENTER, limit_rad=0.5)
     assert result is None or all(abs(result.joints[j]) <= 0.5 for j in ("w4", "w5", "w6"))
+
+
+def test_auto_aim_with_a_target_position():
+    from capture.core.aim import AimTarget, aim_report, auto_aim
+    from capture.core.geometry import make_transform
+    from capture.core.views import point_on_sphere
+
+    wrist = _wrist_fk([0, 0, 0])
+
+    def fk(j):  # 'a' and 'e' place the camera on a 0.23 m sphere; the wrist orients it
+        T = wrist(j).copy()
+        T[:3, 3] = point_on_sphere(CENTER, 0.23, np.degrees(j["a"]), np.degrees(j["e"]))
+        return T
+
+    start = {"a": 0.3, "e": 0.9, "w4": 0.2, "w5": 0.3, "w6": 0.8}
+    target = AimTarget(azimuth_deg=-22.0, elevation_deg=37.0, distance_m=0.23)
+    result = auto_aim(fk, start, ["a", "e", "w4", "w5", "w6"], CENTER, limit_rad=2.65, target=target)
+    r = result.report
+    assert r.off_target_deg < 1.0
+    assert abs(r.azimuth_deg - -22.0) < 1.0 and abs(r.elevation_deg - 37.0) < 1.0
