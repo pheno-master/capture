@@ -186,8 +186,11 @@ def print_joints(node: Node, cfg: ScanConfig) -> None:
 
 
 def goto_joints(node: Node, cfg: ScanConfig, joints: dict[str, float]) -> None:
-    ok = build_joint_mover(node, cfg).move_joints(joints)
-    print("reached" if ok else "FAILED: see the move_group window for the reason")
+    """Move to a joint configuration; raises (non-zero exit code) if that fails,
+    so scripts such as start_robot.sh can stop instead of carrying on."""
+    if not build_joint_mover(node, cfg).move_joints(joints):
+        raise RuntimeError("move FAILED: see the move_group window for the reason")
+    print("reached")
 
 
 def check_reach(node: Node, cfg: ScanConfig) -> None:

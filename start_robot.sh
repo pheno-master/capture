@@ -58,7 +58,11 @@ tmux new-session -d -s "$SESSION" -n moveit
 tmux send-keys -t "$SESSION:moveit" "$SETUP && ros2 launch jetcobot_moveit demo.launch.py use_rviz:=false" C-m
 
 # 1: driver, started once MoveIt publishes joint states.
-#    The real arm moves to the simulated pose as soon as this starts: keep clear.
+#    The driver sends the real arm to wherever MoveIt's simulated arm is. MoveIt starts at its own
+#    default pose, not where the real arm is, so starting the driver straight away made the real arm
+#    jump there without a planned path (into the shelf). So first the real arm's angles are read and
+#    MoveIt's simulated arm is moved there (nothing real moves: the driver is not running yet).
+#    The driver only starts if that worked; then both arms agree and nothing jumps.
 GRIPPER_CMD=""
 if [ -n "$GRIPPER" ]; then
   # Sets the gripper through pymycobot, the library jetcobot_driver itself uses.
@@ -66,7 +70,9 @@ if [ -n "$GRIPPER" ]; then
   # the driver only moves the six arm joints, so the gripper keeps this opening.
   GRIPPER_CMD="python3 -c \"import time; from pymycobot.mycobot import MyCobot; mc = MyCobot('$ARM_PORT', $ARM_BAUD); time.sleep(1.0); mc.set_gripper_value($GRIPPER, 50); time.sleep(3.0); print('gripper set to $GRIPPER, arm reports', mc.get_gripper_value())\"; "
 fi
-run driver "$(wait_for_topic /joint_states) && ${GRIPPER_CMD}echo 'starting $DRIVER: the arm will move' && ros2 run jetcobot_driver $DRIVER"
+READ_ARM_CMD="python3 -c \"import time; from pymycobot.mycobot import MyCobot; mc = MyCobot('$ARM_PORT', $ARM_BAUD); time.sleep(1.0); r = next((v for v in ((time.sleep(0.2), mc.get_radians())[1] for _ in range(25)) if isinstance(v, list) and len(v) == 6), None); print(','.join('%d_Joint=%.4f' % (i + 1, x) for i, x in enumerate(r)) if r else '')\""
+ALIGN_CMD="POSE=\$($READ_ARM_CMD) && [ -n \"\$POSE\" ] && echo \"real arm: \$POSE\" && ros2 run capture scan --config $CONFIG --goto-joints \"\$POSE\""
+run driver "$(wait_for_topic /joint_states) && sleep 5 && ${GRIPPER_CMD}if $ALIGN_CMD; then echo 'MoveIt matches the real arm: starting $DRIVER'; ros2 run jetcobot_driver $DRIVER; else echo 'could not read the real arm or move MoveIt to it: the driver was NOT started, the arm will not move. Check the arm power and cable, then ./start_robot.sh stop and start again.'; fi"
 
 # 2: camera
 run camera "ros2 run usb_cam usb_cam_node_exe --ros-args -p video_device:=$VIDEO_DEVICE"
