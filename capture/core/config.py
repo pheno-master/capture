@@ -46,20 +46,40 @@ class RosSettings:
 
 
 @dataclass(frozen=True)
+class PathAimSettings:
+    """Where a path's camera should be, seen from the plant centre (unset = as the template)."""
+
+    elevation_deg: float | None = None
+    distance_m: float | None = None
+
+
+@dataclass(frozen=True)
 class SweepPathSettings:
     """One continuous sweep of the base joint (an entry of motion.base_sweep.paths)."""
 
     ring: int  # which ring the path belongs to (for the dataset metadata)
     joints: Mapping[str, float]  # the other joints (radians); the base joint is ignored
-    min_deg: float = -95.0
+    min_deg: float = -95.0  # base joint range, unless azimuth_deg is given
     max_deg: float = 95.0
     views: int = 7
+    # Refine `joints` (as a starting point, same arm configuration) until the camera sees the plant from here.
+    aim: PathAimSettings = field(default_factory=PathAimSettings)
+    # Plant directions to cover [lo, hi] (deg, counter-clockwise seen from above): sets the base joint
+    # range instead of min_deg/max_deg.
+    azimuth_deg: tuple[float, ...] = ()
+    # Waypoints without images before the first / after the last view, e.g. to cross over the plant.
+    # Each lists only the joints it changes (radians); the others keep their values.
+    before: tuple[Mapping[str, float], ...] = ()
+    after: tuple[Mapping[str, float], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.min_deg < self.max_deg:
             raise ValueError("a sweep path needs min_deg < max_deg")
         if self.views < 1:
             raise ValueError("a sweep path needs at least one view")
+        if self.azimuth_deg and (len(self.azimuth_deg) != 2 or not self.azimuth_deg[0] < self.azimuth_deg[1]
+                                 or self.azimuth_deg[1] - self.azimuth_deg[0] >= 360):
+            raise ValueError("a sweep path's azimuth_deg must be [lo, hi] with lo < hi, less than 360 apart")
 
 
 @dataclass(frozen=True)
@@ -152,6 +172,9 @@ class ScanConfig:
             b = self.motion.base_sweep
             templates = [(f"rings[{i}]", r) for i, r in enumerate(b.rings)]
             templates += [(f"paths[{i}].joints", p.joints) for i, p in enumerate(b.paths)]
+            for i, p in enumerate(b.paths):
+                templates += [(f"paths[{i}].before[{k}]", w) for k, w in enumerate(p.before)]
+                templates += [(f"paths[{i}].after[{k}]", w) for k, w in enumerate(p.after)]
             for where, joints in templates:
                 unknown = set(joints) - set(self.ros.arm_joints)
                 if unknown:

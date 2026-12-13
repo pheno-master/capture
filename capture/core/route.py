@@ -49,6 +49,9 @@ class SweepPath:
     min_rad: float
     max_rad: float
     views: int
+    # joint-space waypoints (partial: unlisted joints keep their value), no images; e.g. to cross the plant
+    before: tuple[Mapping[str, float], ...] = ()
+    after: tuple[Mapping[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -126,7 +129,9 @@ def plan_sweep_paths(paths: Sequence[SweepPath], sweep_joint: str, start: Mappin
     previous one stopped instead of swinging back. If `transit` is given (the
     park pose), the arm moves there between paths without taking images, so
     switching to a different arm configuration (e.g. the mirrored one for the
-    other half of a ring) never swings the arm across the plant.
+    other half of a ring) never swings the arm across the plant. A path's
+    `before` and `after` waypoints are visited (without images) right before
+    its first and after its last view; each lists only the joints it changes.
     """
     if not paths:
         raise ValueError("need at least one sweep path")
@@ -143,6 +148,9 @@ def plan_sweep_paths(paths: Sequence[SweepPath], sweep_joint: str, start: Mappin
         if transit is not None and path_index > 0:
             current = {**current, **transit}
             steps.append(RouteStep(-1, path.ring, None, current, path_index, capture=False))
+        for waypoint in path.before:
+            current = {**current, **{k: float(v) for k, v in waypoint.items()}}
+            steps.append(RouteStep(-1, path.ring, None, current, path_index, capture=False))
         if path.views > 1:
             angles = np.linspace(path.min_rad, path.max_rad, path.views)
         else:
@@ -154,6 +162,9 @@ def plan_sweep_paths(paths: Sequence[SweepPath], sweep_joint: str, start: Mappin
             current = {**base, sweep_joint: float(angle)}
             steps.append(RouteStep(view_index, path.ring, None, current, path_index))
             view_index += 1
+        for waypoint in path.after:
+            current = {**current, **{k: float(v) for k, v in waypoint.items()}}
+            steps.append(RouteStep(-1, path.ring, None, current, path_index, capture=False))
     return Route(tuple(steps), (), dict(start))
 
 

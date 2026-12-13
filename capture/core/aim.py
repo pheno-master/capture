@@ -137,7 +137,7 @@ def _outside(x: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> float:
 
 def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequence[float],
              bounds, evals_per_start: int | None = None,
-             target: AimTarget | None = None) -> AutoAimResult | None:
+             target: AimTarget | None = None, flips: bool = True) -> AutoAimResult | None:
     """Find positions of the `vary` joints that point the camera at `center`
     (and, with a `target`, put it at that direction, elevation and distance),
     keeping all other joints as in `start`.
@@ -147,8 +147,9 @@ def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequen
     several wrist configurations aim equally well; the search starts from the
     start pose and from half turns of each of the last three `vary` joints
     (the wrist), within the joint limits, and returns the best result,
-    preferring the smallest motion. Returns None if no candidate could be
-    evaluated.
+    preferring the smallest motion. With flips=False it searches only from the
+    start pose, so the result stays in the start pose's arm configuration.
+    Returns None if no candidate could be evaluated.
     """
     if evals_per_start is None:
         evals_per_start = 60 * len(vary)
@@ -168,7 +169,7 @@ def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequen
         # aim (and position) error in degrees, plus a small preference for staying near the start
         return aim_cost(aim_report(T, center), target) + 0.5 * float(np.sum(np.abs(x - x_start)))
 
-    offsets = (0.0, np.pi, -np.pi)
+    offsets = (0.0, np.pi, -np.pi) if flips else (0.0,)
     wrist = min(3, len(vary))  # half turns are tried on the last three joints only
     starts = []
     for combo in np.array(np.meshgrid(*[offsets] * wrist)).T.reshape(-1, wrist):

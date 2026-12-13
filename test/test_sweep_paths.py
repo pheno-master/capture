@@ -1,0 +1,88 @@
+import numpy as np
+import pytest
+
+from capture.core.aim import aim_report
+from capture.core.config import PathAimSettings, SweepPathSettings
+from capture.core.geometry import make_transform
+from capture.core.route import SweepPath, plan_sweep_paths
+from capture.core.sweep_paths import needs_kinematics, resolve_sweep_path, sweep_range_for_azimuths
+
+CENTER = np.array([0.0, 0.0, -0.5])
+
+
+def _ring_fk(sign=-1.0, az0_deg=158.4):
+    """Fake arm: base joint b turns the camera about the plant axis (sign -1:
+    clockwise, as for an arm hanging from the ceiling); e and r set its
+    elevation (rad) and distance; w tilts the line of sight away from the plant."""
+    def fk(j):
+        az = np.radians(az0_deg) + sign * j["b"]
+        e, r = j["e"], j["r"]
+        p = CENTER + r * np.array([np.cos(e) * np.cos(az), np.cos(e) * np.sin(az), np.sin(e)])
+        d = CENTER - p + np.array([0.0, 0.0, j["w"]])
+        z = d / np.linalg.norm(d)
+        x = np.cross([0.0, 0.0, 1.0], z)
+        x /= np.linalg.norm(x)
+        return make_transform(np.column_stack([x, np.cross(z, x), z]), p)
+    return fk
+
+
+BOUNDS = {"b": (-2.65, 2.65), "e": (0.0, 1.5), "r": (0.1, 0.4), "w": (-1.0, 1.0)}
+A0 = {"e": np.radians(36.9), "r": 0.228, "w": 0.0}
+
+
+def test_sweep_range_covers_the_requested_directions_whichever_way_the_base_turns():
+    for sign in (-1.0, 1.0):
+        fk = _ring_fk(sign)
+        lo, hi = sweep_range_for_azimuths(fk, A0, "b", CENTER, 85, 275)
+        reached = sorted(aim_report(fk({**A0, "b": b}), CENTER).azimuth_deg % 360 for b in (lo, hi))
+        assert reached == pytest.approx([85, 275], abs=1e-6)
+        assert np.degrees(hi - lo) == pytest.approx(190)
+
+
+def test_sweep_range_detects_a_plant_off_the_base_axis():
+    fk = _ring_fk()
+    with pytest.raises(RuntimeError, match="axis"):
+        sweep_range_for_azimuths(fk, A0, "b", CENTER + [0.3, 0, 0], 85, 275)
+
+
+def test_resolve_aims_the_template_and_sets_the_range():
+    p = SweepPathSettings(ring=1, joints={**A0, "w": 0.1}, views=8, aim=PathAimSettings(42, 0.22),
+                          azimuth_deg=(85, 275), before=({"e": 1.2},))
+    resolved = resolve_sweep_path(p, _ring_fk(), CENTER, "b", BOUNDS)
+    assert resolved.aimed
+    assert resolved.report.elevation_deg == pytest.approx(42, abs=1.0)
+    assert resolved.report.radius_m == pytest.approx(0.22, abs=0.005)
+    assert resolved.report.off_target_deg < 2
+    assert resolved.report.azimuth_deg == pytest.approx(158.4, abs=1.0)  # stays on the template's side
+    assert np.degrees([resolved.path.min_rad, resolved.path.max_rad]) == pytest.approx([-116.6, 73.4], abs=1.0)
+    assert "b" not in resolved.path.template and resolved.path.before == ({"e": 1.2},)
+
+
+def test_resolve_without_aim_keeps_the_template_and_raw_range():
+    p = SweepPathSettings(ring=0, joints=A0, min_deg=-90, max_deg=90)
+    resolved = resolve_sweep_path(p, _ring_fk(), CENTER, "b", BOUNDS)
+    assert not resolved.aimed and dict(resolved.path.template) == A0
+    assert (resolved.path.min_rad, resolved.path.max_rad) == pytest.approx((-np.pi / 2, np.pi / 2))
+    assert not needs_kinematics([p]) and needs_kinematics([SweepPathSettings(0, A0, azimuth_deg=(0, 90))])
+
+
+def test_resolve_rejects_unreachable_aims_and_ranges():
+    tight = {**BOUNDS, "e": (0.0, np.radians(40))}
+    with pytest.raises(ValueError, match="elevation"):
+        resolve_sweep_path(SweepPathSettings(2, A0, aim=PathAimSettings(50, 0.22)), _ring_fk(), CENTER, "b", tight)
+    narrow = {**BOUNDS, "b": (-1.5, 1.5)}
+    with pytest.raises(ValueError, match="limits"):
+        resolve_sweep_path(SweepPathSettings(0, A0, azimuth_deg=(85, 275)), _ring_fk(), CENTER, "b", narrow)
+
+
+def test_waypoints_are_visited_without_images_and_change_only_their_joints():
+    a = SweepPath(0, {"j2": 1.0, "j3": 0.0}, -0.5, 0.5, 2)
+    b = SweepPath(0, {"j2": -1.0, "j3": 0.0}, -0.5, 0.5, 2,
+                  before=({"j2": 1.5, "j3": -1.0}, {"j2": 0.0}), after=({"j3": -1.5},))
+    route = plan_sweep_paths([a, b], "j1", {"j1": 0.0, "j2": 1.5, "j3": 0.0})
+    assert [s.capture for s in route.steps] == [True, True, False, False, True, True, False]
+    assert route.steps[2].joints == {"j1": 0.5, "j2": 1.5, "j3": -1.0}  # keeps the base joint where path A ended
+    assert route.steps[3].joints == {"j1": 0.5, "j2": 0.0, "j3": -1.0}
+    assert route.steps[4].joints == {"j1": 0.5, "j2": -1.0, "j3": 0.0}
+    assert route.steps[-1].joints == {"j1": -0.5, "j2": -1.0, "j3": -1.5}
+    assert route.capture_count() == 4

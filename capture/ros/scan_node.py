@@ -28,6 +28,7 @@ from ..core.limits import search_bounds, urdf_joint_limits
 from ..core.motion import RollSearchMover, roll_about_optical_axis
 from ..core.parking import JointParker, parse_joint_assignments
 from ..core.route import Route, RouteMover, SweepPath, plan_base_sweep, plan_route, plan_sweep_paths
+from ..core.sweep_paths import ResolvedPath, needs_kinematics, resolve_sweep_path
 from ..core.session import ScanSession
 from ..core.views import hemisphere_rings, hemisphere_views, shell_poses
 from .clock import RosClock
@@ -279,6 +280,22 @@ def current_arm_joints(cfg: ScanConfig, joints: RosJointSource, clock: RosClock)
     return {n: positions[n] for n in cfg.ros.arm_joints}
 
 
+def build_camera_fk(node: Node, cfg: ScanConfig, poses: TfPoseSource, clock: RosClock, T_ee_cam: np.ndarray):
+    """fk(joints) -> camera pose in ros.base_frame (or None), via move_group's /compute_fk."""
+    from .fk_client import FkClient
+
+    T_world_model = wait_for(lambda: poses.static_transform(cfg.ros.base_frame, cfg.ros.model_frame),
+                             f"tf {cfg.ros.base_frame} <- {cfg.ros.model_frame}", STARTUP_TIMEOUT_S, clock)
+    fk_client = FkClient(node, cfg.ros.ee_link, cfg.ros.model_frame)
+    if not fk_client.wait_for_service(STARTUP_TIMEOUT_S):
+        raise RuntimeError("no /compute_fk service: is move_group running?")
+
+    def fk(joints):
+        T_model_ee = fk_client.pose(dict(joints))
+        return None if T_model_ee is None else T_world_model @ T_model_ee @ T_ee_cam
+    return fk
+
+
 def plan_scan_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: dict[str, float]) -> Route:
     """Plan every view's joint configuration (with any obstacle already in the scene)."""
     ik = build_ik(node, cfg)
@@ -291,13 +308,26 @@ def plan_scan_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: di
     return plan_route(hemisphere_rings(cfg.views), solve, start, cfg.motion.roll_candidates_deg, sweep_joint(cfg))
 
 
-def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: dict[str, float]) -> Route:
-    """The route for motion.route: an IK-planned sweep, or base-joint-only rings."""
+def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: dict[str, float],
+                          fk=None) -> Route:
+    """The route for motion.route: an IK-planned sweep, or base-joint-only rings.
+    Base-sweep paths with `aim` or `azimuth_deg` need `fk` (camera forward kinematics)."""
     if cfg.motion.route == "base_sweep":
         b = cfg.motion.base_sweep
         if b.paths:
-            paths = [SweepPath(p.ring, p.joints, np.radians(p.min_deg), np.radians(p.max_deg), p.views)
-                     for p in b.paths]
+            if needs_kinematics(b.paths):
+                if fk is None:
+                    raise RuntimeError("base_sweep paths with aim or azimuth_deg need forward kinematics")
+                print("working out the sweep paths (aim, base joint ranges); this can take a minute ...", flush=True)
+                bounds = joint_search_bounds(node, cfg, list(cfg.ros.arm_joints))
+                resolved = []
+                for i, p in enumerate(b.paths):
+                    resolved.append(resolve_sweep_path(p, fk, cfg.views.center, sweep_joint(cfg), bounds))
+                    print_resolved_path(i, resolved[-1], cfg)
+                paths = [r.path for r in resolved]
+            else:
+                paths = [SweepPath(p.ring, p.joints, np.radians(p.min_deg), np.radians(p.max_deg), p.views,
+                                   p.before, p.after) for p in b.paths]
             transit = None
             if b.transit_via_park:
                 if not cfg.park.enabled:
@@ -309,21 +339,46 @@ def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, sta
     return plan_scan_route(node, cfg, T_ee_cam, start)
 
 
-def print_route(route: Route, cfg: ScanConfig) -> None:
+def print_resolved_path(index: int, r: ResolvedPath, cfg: ScanConfig) -> None:
+    """One resolved base-sweep path, with its joints ready to paste into the config."""
+    rep = r.report
+    how = "aimed" if r.aimed else "as given"
+    print(f"path {index} (ring {r.path.ring}, {how}): elevation {rep.elevation_deg:5.1f} deg, distance "
+          f"{rep.radius_m:.3f} m, {rep.off_target_deg:.1f} deg off target, axis miss {1000 * rep.axis_miss_m:.0f} mm; "
+          f"{sweep_joint(cfg)} {np.degrees(r.path.min_rad):+.1f} .. {np.degrees(r.path.max_rad):+.1f} deg")
+    print("    joints: {" + ", ".join(f"{k}: {v:.4f}" for k, v in r.path.template.items()) + "}")
+
+
+def low_camera(T_world_cam: np.ndarray, cfg: ScanConfig, clearance_m: float = 0.03) -> bool:
+    """Camera over the plant cylinder and less than `clearance_m` above its top."""
+    o = cfg.obstacle
+    if not o.enabled:
+        return False
+    x, y, z = T_world_cam[:3, 3]
+    over = np.hypot(x - o.center[0], y - o.center[1]) < o.radius + clearance_m
+    return over and z < o.center[2] + o.height / 2 + clearance_m
+
+
+def print_route(route: Route, cfg: ScanConfig, fk=None) -> None:
+    """The planned steps. With `fk`, camera positions of joint-space steps are
+    shown too, and steps where the camera is low over the plant are flagged."""
     sj = sweep_joint(cfg)
     limit = cfg.motion.max_joint_step_rad
     print(f"\n{'step':>4} {'view':>4} {'ring':>4} {'path':>4}  {'camera position (m)':^26}  "
           f"{sj + ' [deg]':>14}  largest joint move")
     for i, (step, move) in enumerate(zip(route.steps, route.joint_steps())):
-        if not step.capture:
-            position = "(transit via park)"
-        elif step.T_world_cam is not None:
-            x, y, z = step.T_world_cam[:3, 3]
+        T = step.T_world_cam if step.T_world_cam is not None else (fk(step.joints) if fk is not None else None)
+        if T is not None:
+            x, y, z = T[:3, 3]
             position = f"({x:+.3f}, {y:+.3f}, {z:+.3f})"
         else:
             position = "(joint-space step)"
+        if not step.capture:
+            position += " waypoint"
         view = f"{step.view_index:4d}" if step.capture else "   -"
         flag = "  <-- large move" if move > limit and step.capture else ""
+        if T is not None and low_camera(T, cfg):
+            flag += "  <-- camera low over the plant"
         print(f"{i:4d} {view} {step.ring:4d} {step.path:4d}  {position:^26}  "
               f"{np.degrees(step.joints[sj]):14.1f}  {np.degrees(move):6.1f} deg{flag}")
     print(f"\n{route.capture_count()} views in the route", end="")
@@ -410,7 +465,6 @@ def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | No
                  global_search: bool = False, samples: int = 3000) -> None:
     """--auto-aim: joints that aim the camera at views.center (optionally from
     a target position), via forward kinematics only."""
-    from .fk_client import FkClient
 
     if len(cfg.ros.arm_joints) < 4:
         raise RuntimeError("--auto-aim needs ros.arm_joints (it varies the last three)")
@@ -418,15 +472,7 @@ def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | No
     poses = TfPoseSource(node, cfg.ros.base_frame, cfg.ros.camera_frame, cfg.ros.tf_timeout_s)
     T_ee_cam = wait_for(lambda: poses.static_transform(cfg.ros.ee_link, cfg.ros.camera_frame),
                         f"tf {cfg.ros.ee_link} <- {cfg.ros.camera_frame}", STARTUP_TIMEOUT_S, clock)
-    T_world_model = wait_for(lambda: poses.static_transform(cfg.ros.base_frame, cfg.ros.model_frame),
-                             f"tf {cfg.ros.base_frame} <- {cfg.ros.model_frame}", STARTUP_TIMEOUT_S, clock)
-    fk_client = FkClient(node, cfg.ros.ee_link, cfg.ros.model_frame)
-    if not fk_client.wait_for_service(STARTUP_TIMEOUT_S):
-        raise RuntimeError("no /compute_fk service: is move_group running?")
-
-    def fk(joints: dict[str, float]):
-        T_model_ee = fk_client.pose(joints)
-        return None if T_model_ee is None else T_world_model @ T_model_ee @ T_ee_cam
+    fk = build_camera_fk(node, cfg, poses, clock, T_ee_cam)
 
     start = current_arm_joints(cfg, RosJointSource(node, cfg.ros.joint_states_topic), clock)
     if from_joints:
@@ -499,9 +545,10 @@ def plan_route_only(node: Node, cfg: ScanConfig) -> None:
     start = current_arm_joints(cfg, RosJointSource(node, cfg.ros.joint_states_topic), clock)
     if cfg.park.enabled:
         start.update(cfg.park.joints)
+    fk = build_camera_fk(node, cfg, poses, clock, T_ee_cam)
     obstacle = build_obstacle(node, cfg, poses, clock)
-    route = with_obstacle(obstacle, lambda: plan_configured_route(node, cfg, T_ee_cam, start))
-    print_route(route, cfg)
+    route = with_obstacle(obstacle, lambda: plan_configured_route(node, cfg, T_ee_cam, start, fk))
+    print_route(route, cfg, fk)
 
 
 def run_scan(node: Node, cfg: ScanConfig) -> Path:
@@ -534,8 +581,9 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
     def scan() -> Path:
         route = None
         if planned:
-            route = plan_configured_route(node, cfg, T_ee_cam, current_arm_joints(cfg, joints, clock))
-            print_route(route, cfg)
+            fk = build_camera_fk(node, cfg, poses, clock, T_ee_cam)
+            route = plan_configured_route(node, cfg, T_ee_cam, current_arm_joints(cfg, joints, clock), fk)
+            print_route(route, cfg, fk)
             if not route.steps:
                 raise RuntimeError("no reachable views: nothing to scan")
             views, mover = list(route.steps), RouteMover(route, robot_mover)

@@ -130,3 +130,20 @@ motion:
     p.write_text(p.read_text().replace("views: 7}", "views: 7, colour: red}"))
     with pytest.raises(KeyError, match="colour"):
         load_config(p)
+
+
+def test_sweep_path_with_aim_azimuths_and_waypoints():
+    import pytest
+
+    from capture.core.config import SweepPathSettings, build_dataclass
+
+    p = build_dataclass(SweepPathSettings, {"ring": 1, "joints": {"2_Joint": 1.0}, "views": 8,
+                                            "aim": {"elevation_deg": 42, "distance_m": 0.22},
+                                            "azimuth_deg": [85, 275], "before": [{"2_Joint": 1.5}],
+                                            "after": [{"3_Joint": -1.5}]})
+    assert p.aim.elevation_deg == 42 and p.azimuth_deg == (85, 275)
+    assert p.before == ({"2_Joint": 1.5},) and p.after == ({"3_Joint": -1.5},)
+    with pytest.raises(ValueError):
+        SweepPathSettings(0, {}, azimuth_deg=(275, 85))
+    with pytest.raises(KeyError):
+        build_dataclass(SweepPathSettings, {"ring": 0, "joints": {}, "aim": {"elevation": 42}})

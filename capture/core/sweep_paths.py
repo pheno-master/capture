@@ -1,0 +1,113 @@
+"""Turning base-sweep paths written in plant terms into joint values.
+
+A path in the config can say *what* it should do instead of only giving raw
+joint values:
+
+- `aim`: the camera should see the plant from this elevation and distance.
+  The joint template is then only a starting point, refined with forward
+  kinematics (staying in the same arm configuration).
+- `azimuth_deg`: the directions around the plant the path should cover.
+  The base joint's range is then worked out from where the template points
+  the camera, so the two half-rings of a ring join up all the way round.
+
+Forward kinematics is injected (`fk(joints) -> T_world_cam | None`), so this
+module runs without ROS.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable, Mapping, Sequence
+
+import numpy as np
+
+from .aim import AimReport, AimTarget, aim_report, auto_aim
+from .config import SweepPathSettings
+from .route import SweepPath
+
+Fk = Callable[[Mapping[str, float]], "np.ndarray | None"]
+
+MAX_OFF_TARGET_DEG = 5.0  # an aimed template must look at the plant this well ...
+MAX_AXIS_MISS_M = 0.02  # ... and its line of sight pass this close to the plant axis
+MAX_POSITION_ERROR = 3.0  # degrees of elevation (or cm of distance) from the requested position
+
+
+@dataclass(frozen=True)
+class ResolvedPath:
+    path: SweepPath
+    report: AimReport  # aim of the template at sweep joint = 0
+    aimed: bool  # the template was refined to meet `aim`
+
+
+def _wrap_deg(a: float) -> float:
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def sweep_range_for_azimuths(fk: Fk, template: Mapping[str, float], sweep_joint: str, center: Sequence[float],
+                             azimuth_lo_deg: float, azimuth_hi_deg: float) -> tuple[float, float]:
+    """Base-joint range (rad) over which the camera covers the plant directions
+    azimuth_lo..azimuth_hi (deg, counter-clockwise seen from above). Turning
+    the base joint turns the camera rigidly about the plant axis, so the
+    direction changes one-to-one with the joint; which way round is measured
+    with forward kinematics (it depends on how the arm is mounted)."""
+    if not azimuth_lo_deg < azimuth_hi_deg or azimuth_hi_deg - azimuth_lo_deg >= 360:
+        raise ValueError("azimuth_deg needs lo < hi, less than 360 deg apart")
+    probe = 0.3
+    T0 = fk({**template, sweep_joint: 0.0})
+    T1 = fk({**template, sweep_joint: probe})
+    if T0 is None or T1 is None:
+        raise RuntimeError("forward kinematics failed for a sweep path template")
+    az0 = aim_report(T0, center).azimuth_deg
+    turn = _wrap_deg(aim_report(T1, center).azimuth_deg - az0)
+    if abs(abs(turn) - np.degrees(probe)) > 2.0:
+        raise RuntimeError(f"turning {sweep_joint} by {np.degrees(probe):.1f} deg moved the camera "
+                           f"{turn:+.1f} deg around the plant: is views.center on the base joint's axis?")
+    sign = 1.0 if turn > 0 else -1.0
+    mid = (azimuth_lo_deg + azimuth_hi_deg) / 2
+    half = (azimuth_hi_deg - azimuth_lo_deg) / 2
+    centre = sign * _wrap_deg(mid - az0)
+    return float(np.radians(centre - half)), float(np.radians(centre + half))
+
+
+def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sweep_joint: str,
+                       bounds: Mapping[str, tuple[float, float]]) -> ResolvedPath:
+    """The SweepPath for one config entry, with `aim` and `azimuth_deg` applied.
+    Raises ValueError if the aim cannot be met or the range exceeds the base
+    joint's limits."""
+    template = {sweep_joint: 0.0, **{k: float(v) for k, v in p.joints.items() if k != sweep_joint}}
+    T = fk(template)
+    if T is None:
+        raise RuntimeError(f"forward kinematics failed for the ring {p.ring} path template")
+    report = aim_report(T, center)
+    aimed = p.aim.elevation_deg is not None or p.aim.distance_m is not None
+    if aimed:
+        target = AimTarget(report.azimuth_deg, p.aim.elevation_deg, p.aim.distance_m)
+        vary = [j for j in p.joints if j != sweep_joint]
+        result = auto_aim(fk, template, vary, center, bounds, target=target, flips=False,
+                          evals_per_start=120 * len(vary))
+        if result is None:
+            raise ValueError(f"ring {p.ring}: no pose within the joint limits could be evaluated")
+        r = result.report
+        position_error = max(abs(r.elevation_deg - p.aim.elevation_deg) if p.aim.elevation_deg is not None else 0,
+                             100 * abs(r.radius_m - p.aim.distance_m) if p.aim.distance_m is not None else 0)
+        if r.off_target_deg > MAX_OFF_TARGET_DEG or r.axis_miss_m > MAX_AXIS_MISS_M or position_error > MAX_POSITION_ERROR:
+            raise ValueError(f"ring {p.ring}: the best pose near the template reaches elevation "
+                             f"{r.elevation_deg:.1f} deg, distance {r.radius_m:.3f} m, {r.off_target_deg:.1f} deg "
+                             f"off target, axis miss {1000 * r.axis_miss_m:.0f} mm; lower the elevation or "
+                             f"start from another template")
+        template, report = {**result.joints, sweep_joint: 0.0}, r
+    if p.azimuth_deg:
+        lo, hi = sweep_range_for_azimuths(fk, template, sweep_joint, center, *p.azimuth_deg)
+    else:
+        lo, hi = float(np.radians(p.min_deg)), float(np.radians(p.max_deg))
+    if sweep_joint in bounds:
+        blo, bhi = bounds[sweep_joint]
+        if lo < blo or hi > bhi:
+            raise ValueError(f"ring {p.ring}: {sweep_joint} would need {np.degrees(lo):.0f}..{np.degrees(hi):.0f} deg, "
+                             f"beyond its limits {np.degrees(blo):.0f}..{np.degrees(bhi):.0f} deg")
+    others = {k: v for k, v in template.items() if k != sweep_joint}
+    return ResolvedPath(SweepPath(p.ring, others, lo, hi, p.views, p.before, p.after), report, aimed)
+
+
+def needs_kinematics(paths: Sequence[SweepPathSettings]) -> bool:
+    return any(p.azimuth_deg or p.aim.elevation_deg is not None or p.aim.distance_m is not None for p in paths)

@@ -381,3 +381,4 @@ def test_auto_aim_respects_per_joint_bounds():
     for r in results:
         for j, (lo, hi) in bounds.items():
             assert lo <= r.joints[j] <= hi
+ 

@@ -1,69 +1,81 @@
-# Three-ring scan with the arm mounted upside-down above the plant.
+# Full three-ring scan with the arm hanging from the ceiling above the plant.
 #
-# Frames: start_robot.sh publishes scan_world below base_link, rotated 180°
-# about x, so that scan_world's z points UP even though the arm hangs down.
-# Its origin is the arm's mounting point; everything below it has negative z.
+# Sequence (one crossing over the plant in each direction):
+#   park -> A0 -> A1 -> A2 -> crossing -> B2 -> B1 -> B0 -> crossing back -> park
 #
-# Before the first scan:
-#   1. Measure the middle of the canopy in scan_world (origin at the mount,
-#      z up, x along the arm's x direction) and set views.center.
-#      ros2 run tf2_ros tf2_echo scan_world camera_optical_frame shows where the
-#      camera is now, which helps as a reference point.
-#   2. Copy arm_joints from scan_smoke_test.yaml.
-#   3. --reach-map, then adjust radius / elevations / azimuth range.
-#   4. --check-reach, then the scan.
+# Each ring is two half-rings. Within a half-ring only 1_Joint turns, which
+# carries the camera around the plant at a fixed elevation and distance.
+#   side A: the arm leans to one side (2_Joint > 0), covers plant directions 85..275 deg
+#   side B: the mirrored side (2_Joint < 0, wrist turned ~173 deg), covers -95..95 deg
+# The two sides overlap by 10 deg at each seam.
 #
-# With the plant directly below the arm, every direction around it is equally
-# reachable, so the rings go all the way round (azimuth 0-360°).
+# Ring 0 uses the two poses measured on the robot. Rings 1 and 2 start from
+# the same poses and are aimed at 42 and 50 deg elevation by the planner
+# (forward kinematics, staying in the same arm configuration). The 1_Joint
+# range of every half-ring is worked out from the plant directions it should
+# cover. --plan-route prints the result of both; you can paste the printed
+# joints back here (and drop aim:) to freeze them.
 
 output_root: /home/jetson/scans
-plant_id: ceiling_test
-notes: "arm mounted upside-down above the plant"
+plant_id: plant01
+notes: "arm upside-down; 3 rings x 2 half-rings"
 
-views:
-  center: [0.0, 0.0, -0.50]        # MEASURE: canopy centre in scan_world (m)
-  radius: 0.22                      # ignored when radii is set
-  elevations_deg: [35, 42, 50]      # validated with --reach-table / --check-reach (22/22)
-  radii: [0.24, 0.22, 0.22]
-  views_per_ring: [8, 8, 6]
+views:                              # here only the plant centre is used (and stored in the metadata)
+  center: [0.0, 0.0, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
+  radius: 0.22
+  elevations_deg: [37, 42, 50]
+  radii: [0.228, 0.22, 0.22]
+  views_per_ring: [16, 16, 12]
   azimuth_range_deg: [0, 360]
   up: [0, 0, 1]
-  serpentine: true                  # only used with motion.route: direct
 
 motion:
-  roll_candidates_deg: [180, 90, -90, 0]   # 180° first: the only roll that works for the low ring
-  route: base_sweep                 # base_sweep: turn only the base joint per ring (plant centred under the base)
-                                    # sweep: IK-planned route; direct: IK per view
-  sweep_joint: ""                   # empty = first of ros.arm_joints (the base joint)
-  max_joint_step_rad: 1.2           # --plan-route flags planned moves larger than this
+  route: base_sweep
+  sweep_joint: 1_Joint
+  max_joint_step_rad: 1.2
   base_sweep:
-    # Two half-ring paths per ring: path A with the arm reaching to one side,
-    # path B in the mirrored configuration reaching to the other side. Each
-    # turns only 1_Joint over -95..+95 deg (10 deg overlap at the seams), so
-    # together they cover the full 360 deg. Between paths the arm goes via the
-    # park pose (no images), so switching sides never swings across the plant.
-    # Set each pose with --goto-joints at 1_Joint = 0, check it with --aim
-    # (miss < ~20 mm; path B's azimuth ~180 deg from path A's), and paste the
-    # joints --aim prints.
-    transit_via_park: true
+    transit_via_park: false         # sides are switched once, through the crossing waypoints below
     paths:
-      - {ring: 0, min_deg: -95, max_deg: 95, views: 7,
-         joints: {2_Joint: 1.1985, 3_Joint: -0.4029, 4_Joint: -0.1984, 5_Joint: 0.3012, 6_Joint: 0.7999}}
-      - {ring: 0, min_deg: -95, max_deg: 95, views: 7,
-         joints: {2_Joint: 0.0, 3_Joint: 0.0, 4_Joint: 0.0, 5_Joint: 0.0, 6_Joint: 0.0}}   # FILL IN: low ring, B
-      - {ring: 1, min_deg: -95, max_deg: 95, views: 7,
-         joints: {2_Joint: 0.0, 3_Joint: 0.0, 4_Joint: 0.0, 5_Joint: 0.0, 6_Joint: 0.0}}   # FILL IN: middle ring, A
-      - {ring: 1, min_deg: -95, max_deg: 95, views: 7,
-         joints: {2_Joint: 0.0, 3_Joint: 0.0, 4_Joint: 0.0, 5_Joint: 0.0, 6_Joint: 0.0}}   # FILL IN: middle ring, B
-      - {ring: 2, min_deg: -95, max_deg: 95, views: 5,
-         joints: {2_Joint: 0.0, 3_Joint: 0.0, 4_Joint: 0.0, 5_Joint: 0.0, 6_Joint: 0.0}}   # FILL IN: high ring, A
-      - {ring: 2, min_deg: -95, max_deg: 95, views: 5,
-         joints: {2_Joint: 0.0, 3_Joint: 0.0, 4_Joint: 0.0, 5_Joint: 0.0, 6_Joint: 0.0}}   # FILL IN: high ring, B
+      # ---------------------------------------------------------------- side A
+      - ring: 0                     # measured: elevation 36.9 deg, distance 0.228 m, 4.5 deg off target
+        views: 8
+        azimuth_deg: [85, 275]
+        joints: {2_Joint: 1.1985, 3_Joint: -0.4029, 4_Joint: -0.1984, 5_Joint: 0.3012, 6_Joint: 0.7999}
+      - ring: 1
+        views: 8
+        azimuth_deg: [85, 275]
+        aim: {elevation_deg: 42, distance_m: 0.22}
+        joints: {2_Joint: 1.1985, 3_Joint: -0.4029, 4_Joint: -0.1984, 5_Joint: 0.3012, 6_Joint: 0.7999}
+      - ring: 2
+        views: 6
+        azimuth_deg: [85, 275]
+        aim: {elevation_deg: 50, distance_m: 0.22}
+        joints: {2_Joint: 1.1985, 3_Joint: -0.4029, 4_Joint: -0.1984, 5_Joint: 0.3012, 6_Joint: 0.7999}
+      # ---------------------------------------------------------------- side B
+      - ring: 2
+        views: 6
+        azimuth_deg: [-95, 95]
+        aim: {elevation_deg: 50, distance_m: 0.22}
+        joints: {2_Joint: -0.9705, 3_Joint: -0.0147, 4_Joint: 0.3348, 5_Joint: 3.0192, 6_Joint: 0.9188}
+        before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
+          - {2_Joint: 1.50, 3_Joint: -1.05}               # retract on side A: 2_Joint 90 deg, 3_Joint 60 deg the other way
+          - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant with the elbow fully folded (arm at its shortest)
+          - {4_Joint: 0.0, 5_Joint: 3.0, 6_Joint: 0.9}    # turn the wrist to side B, then MoveIt moves down into B2
+      - ring: 1
+        views: 8
+        azimuth_deg: [-95, 95]
+        aim: {elevation_deg: 42, distance_m: 0.22}
+        joints: {2_Joint: -0.9705, 3_Joint: -0.0147, 4_Joint: 0.3348, 5_Joint: 3.0192, 6_Joint: 0.9188}
+      - ring: 0                     # measured: elevation 36.9 deg, distance 0.228 m, 0.0 deg off target
+        views: 8
+        azimuth_deg: [-95, 95]
+        joints: {2_Joint: -0.9705, 3_Joint: -0.0147, 4_Joint: 0.3348, 5_Joint: 3.0192, 6_Joint: 0.9188}
+        after:                      # crossing back B -> A, then the scan ends at the park pose
+          - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant
+          - {4_Joint: -0.328, 5_Joint: 0.23, 6_Joint: 0.77}  # wrist back to the park orientation
+          - {2_Joint: 1.50, 3_Joint: -1.05}               # retract on side A
 
-obstacle:
-  # The plant as a cylinder in MoveIt: motions go around it, views inside it are rejected.
-  # MEASURE the plant: top = highest leaf + ~2 cm; radius = widest leaf spread + ~2 cm.
-  # The top must stay below the lowest camera (ring 1 is at z = -0.362) by a few cm.
+obstacle:                           # the plant in MoveIt: every move, waypoints included, goes around it
   enabled: true
   center: [0.0, 0.0, -0.575]       # cylinder centre in scan_world: here the top is at -0.40
   radius: 0.18
@@ -99,3 +111,5 @@ ros:
   arm_joints: [1_Joint, 2_Joint, 3_Joint, 4_Joint, 5_Joint, 6_Joint]
   ik_attempts: 10
   ik_timeout_s: 0.05
+  model_frame: base_link
+  # joint_limits_rad: {1_Joint: [-2.67, 2.67]}   # only if a servo stops short of the robot model's limit
