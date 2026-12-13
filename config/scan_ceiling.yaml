@@ -95,8 +95,8 @@ park:
     2_Joint: 1.5
     3_Joint: -0.25
     4_Joint: -0.3
-    5_Joint: 0.2
-    6_Joint: 0.0
+    5_Joint: 1.57
+    6_Joint: 0.45
 
 capture:
   settle_time_s: 1.5
