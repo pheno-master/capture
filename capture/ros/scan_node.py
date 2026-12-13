@@ -53,6 +53,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--goto-joints", metavar="NAME=RAD,...",
                    help="move the arm to these joint positions and exit (to try out a park pose)")
     p.add_argument("--park", action="store_true", help="move the arm to the configured park pose and exit")
+    p.add_argument("--set-sim-joints", metavar="NAME=RAD,...",
+                   help="start-up only: put MoveIt's SIMULATED arm at these joints, without planning. Refused "
+                        "while any program holds the arm's serial port (--arm-port)")
+    p.add_argument("--arm-port", default="/dev/ttyUSB0", help="the arm's serial port, for --set-sim-joints")
     p.add_argument("--aim", action="store_true",
                    help="show how the camera is aimed at views.center right now (for setting up base_sweep rings)")
     p.add_argument("--auto-aim", action="store_true",
@@ -716,6 +720,15 @@ def main(argv: list[str] | None = None) -> None:
             print_joints(node, cfg)
         elif args.goto_joints:
             goto_joints(node, cfg, parse_joint_assignments(args.goto_joints))
+        elif args.set_sim_joints:
+            from .simulated_arm import set_simulated_joints
+
+            joints = parse_joint_assignments(args.set_sim_joints)
+            unknown = set(joints) - set(cfg.ros.arm_joints)
+            if unknown:
+                raise ValueError(f"--set-sim-joints: joint(s) not in the arm: {sorted(unknown)}")
+            set_simulated_joints(node, joints, args.arm_port)
+            print("simulated arm set")
         elif args.auto_aim:
             run_auto_aim(node, cfg, parse_joint_assignments(args.from_joints) if args.from_joints else None, args.apply,
                          parse_target(args.target), args.vary.split(",") if args.vary else None,

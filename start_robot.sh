@@ -2,7 +2,7 @@
 # Start everything the capture script needs, in one tmux session.
 #
 #   ./start_robot.sh          start (or re-attach to) the session
-#   ./start_robot.sh stop     stop everything
+#   ./start_robot.sh stop     stop everything (--stop works too)
 #
 # Windows (switch with Ctrl-b then the number; detach with Ctrl-b d):
 #   0 moveit   MoveIt + simulated arm (demo.launch.py, no RViz)
@@ -28,12 +28,19 @@ if [ -n "$ROS_DOMAIN" ]; then
   SETUP="$SETUP && export ROS_DOMAIN_ID=$ROS_DOMAIN"
 fi
 
-# Wait until a topic exists (asks the network directly, not the ros2 daemon).
+# Wait until a topic exists (asks the network directly, not the ros2 daemon). Discovery gets 3 s each
+# try: with the default ~0.5 s it kept missing /joint_states on a Jetson that is on two networks.
 wait_for_topic() {
-  echo "until ros2 topic list --no-daemon 2>/dev/null | grep -qx '$1'; do echo 'waiting for $1 ...'; sleep 1; done"
+  echo "until ros2 topic list --no-daemon --spin-time 3 2>/dev/null | grep -qx '$1'; do echo 'waiting for $1 ...'; sleep 1; done"
 }
 
-if [ "$1" = "stop" ]; then
+case "$1" in
+  ""|start) ;;
+  stop|--stop) ;;
+  *) echo "unknown option '$1'. Usage: $0 [stop]"; exit 1;;
+esac
+
+if [ "$1" = "stop" ] || [ "$1" = "--stop" ]; then
   tmux kill-session -t "$SESSION" 2>/dev/null && echo "stopped session '$SESSION'" || echo "no session '$SESSION' running"
   exit 0
 fi
@@ -61,7 +68,9 @@ tmux send-keys -t "$SESSION:moveit" "$SETUP && ros2 launch jetcobot_moveit demo.
 #    The driver sends the real arm to wherever MoveIt's simulated arm is. MoveIt starts at its own
 #    default pose, not where the real arm is, so starting the driver straight away made the real arm
 #    jump there without a planned path (into the shelf). So first the real arm's angles are read and
-#    MoveIt's simulated arm is moved there (nothing real moves: the driver is not running yet).
+#    MoveIt's simulated arm is set there directly, without planning (--set-sim-joints; MoveIt planning
+#    refused some real poses). Nothing real moves: the driver is not running yet, and --set-sim-joints
+#    refuses to run while any program holds the arm's port.
 #    The driver only starts if that worked; then both arms agree and nothing jumps.
 GRIPPER_CMD=""
 if [ -n "$GRIPPER" ]; then
@@ -71,7 +80,7 @@ if [ -n "$GRIPPER" ]; then
   GRIPPER_CMD="python3 -c \"import time; from pymycobot.mycobot import MyCobot; mc = MyCobot('$ARM_PORT', $ARM_BAUD); time.sleep(1.0); mc.set_gripper_value($GRIPPER, 50); time.sleep(3.0); print('gripper set to $GRIPPER, arm reports', mc.get_gripper_value())\"; "
 fi
 READ_ARM_CMD="python3 -c \"import time; from pymycobot.mycobot import MyCobot; mc = MyCobot('$ARM_PORT', $ARM_BAUD); time.sleep(1.0); r = next((v for v in ((time.sleep(0.2), mc.get_radians())[1] for _ in range(25)) if isinstance(v, list) and len(v) == 6), None); print(','.join('%d_Joint=%.4f' % (i + 1, x) for i, x in enumerate(r)) if r else '')\""
-ALIGN_CMD="POSE=\$($READ_ARM_CMD) && [ -n \"\$POSE\" ] && echo \"real arm: \$POSE\" && ros2 run capture scan --config $CONFIG --goto-joints \"\$POSE\""
+ALIGN_CMD="POSE=\$($READ_ARM_CMD) && [ -n \"\$POSE\" ] && echo \"real arm: \$POSE\" && ros2 run capture scan --config $CONFIG --set-sim-joints \"\$POSE\" --arm-port $ARM_PORT"
 run driver "$(wait_for_topic /joint_states) && sleep 5 && ${GRIPPER_CMD}if $ALIGN_CMD; then echo 'MoveIt matches the real arm: starting $DRIVER'; ros2 run jetcobot_driver $DRIVER; else echo 'could not read the real arm or move MoveIt to it: the driver was NOT started, the arm will not move. Check the arm power and cable, then ./start_robot.sh stop and start again.'; fi"
 
 # 2: camera
