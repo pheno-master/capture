@@ -256,3 +256,47 @@ def test_failed_transit_stops_the_scan():
     with pytest.raises(RuntimeError, match="transit"):
         ScanSession(RouteMover(route, JointMover()), Capturer(), MemorySink(), FakeClock(),
                     lambda *a: None).run(list(route.steps))
+
+
+def _wrist_fk(camera_position):
+    """Fake FK: camera at a fixed point; its orientation comes from a z-y-z
+    wrist (joints w4, w5, w6) and it looks along the flange's x axis, i.e.
+    sideways from the wrist, like the JetCobot camera."""
+    from capture.core.geometry import make_transform
+
+    def rz(a):
+        c, s = np.cos(a), np.sin(a)
+        return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
+
+    def ry(a):
+        c, s = np.cos(a), np.sin(a)
+        return np.array([[c, 0, s], [0, 1.0, 0], [-s, 0, c]])
+
+    cam_in_flange = np.array([[0, 0, 1.0], [0, 1.0, 0], [-1.0, 0, 0]])  # camera +z = flange +x
+
+    def fk(j):
+        R = rz(j["w4"]) @ ry(j["w5"]) @ rz(j["w6"]) @ cam_in_flange
+        return make_transform(R, np.asarray(camera_position, float))
+    return fk
+
+
+def test_auto_aim_points_the_camera_at_the_centre_within_limits():
+    from capture.core.aim import aim_report, auto_aim
+
+    fk = _wrist_fk([0.2, 0.05, -0.33])
+    start = {"j1": 0.0, "w4": 0.2, "w5": 0.3, "w6": 0.8}
+    assert aim_report(fk(start), CENTER).off_target_deg > 30  # starts badly aimed
+    result = auto_aim(fk, start, ["w4", "w5", "w6"], CENTER, limit_rad=2.67)
+    assert result is not None
+    assert result.report.off_target_deg < 1.0
+    assert result.report.axis_miss_m < 0.005
+    assert all(abs(result.joints[j]) <= 2.67 for j in ("w4", "w5", "w6"))
+    assert result.joints["j1"] == 0.0  # joints outside `vary` untouched
+
+
+def test_auto_aim_respects_tight_limits():
+    from capture.core.aim import auto_aim
+
+    fk = _wrist_fk([0.2, 0.05, -0.33])
+    result = auto_aim(fk, {"w4": 0.0, "w5": 0.0, "w6": 0.0}, ["w4", "w5", "w6"], CENTER, limit_rad=0.5)
+    assert result is None or all(abs(result.joints[j]) <= 0.5 for j in ("w4", "w5", "w6"))

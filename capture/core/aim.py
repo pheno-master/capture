@@ -8,7 +8,7 @@ axis (where the plant stands). This module measures that for one camera pose.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -50,3 +50,92 @@ def aim_report(T_world_cam: np.ndarray, center: Sequence[float]) -> AimReport:
         height = float(closest_axis[2])
     azimuth = float(np.degrees(np.arctan2(p[1] - c[1], p[0] - c[0])))
     return AimReport(azimuth, elevation, radius, off, miss, height)
+
+
+# --------------------------------------------------------------------------- automatic aiming
+
+def _nelder_mead(f, x0: np.ndarray, step: float, max_evals: int) -> tuple[np.ndarray, float]:
+    """Small Nelder–Mead minimiser (no SciPy needed on the robot)."""
+    n = len(x0)
+    simplex = [x0] + [x0 + step * np.eye(n)[i] for i in range(n)]
+    values = [f(x) for x in simplex]
+    evals = len(simplex)
+    while evals < max_evals:
+        order = np.argsort(values)
+        simplex = [simplex[i] for i in order]
+        values = [values[i] for i in order]
+        centroid = np.mean(simplex[:-1], axis=0)
+        reflected = centroid + (centroid - simplex[-1])
+        fr = f(reflected); evals += 1
+        if fr < values[0]:
+            expanded = centroid + 2 * (centroid - simplex[-1])
+            fe = f(expanded); evals += 1
+            simplex[-1], values[-1] = (expanded, fe) if fe < fr else (reflected, fr)
+        elif fr < values[-2]:
+            simplex[-1], values[-1] = reflected, fr
+        else:
+            contracted = centroid + 0.5 * (simplex[-1] - centroid)
+            fc = f(contracted); evals += 1
+            if fc < values[-1]:
+                simplex[-1], values[-1] = contracted, fc
+            else:  # shrink towards the best point
+                simplex = [simplex[0]] + [simplex[0] + 0.5 * (x - simplex[0]) for x in simplex[1:]]
+                values = [values[0]] + [f(x) for x in simplex[1:]]
+                evals += n
+        if max(values) - min(values) < 1e-6:
+            break
+    best = int(np.argmin(values))
+    return simplex[best], values[best]
+
+
+@dataclass(frozen=True)
+class AutoAimResult:
+    joints: dict[str, float]
+    report: AimReport
+    wrist_change_rad: float  # total change of the varied joints from the start pose
+
+
+def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequence[float],
+             limit_rad: float, evals_per_start: int = 120) -> AutoAimResult | None:
+    """Find positions of the `vary` joints (the wrist) that point the camera
+    at `center`, keeping all other joints as in `start`.
+
+    `fk(joints) -> T_world_cam | None` gives the camera pose for a joint
+    configuration. The camera's roll about its own optical axis is free, so
+    several wrist configurations aim equally well; the search starts from the
+    current wrist and from half turns of each wrist joint (within the joint
+    limits), and returns the one that aims best, preferring the smallest wrist
+    motion. Returns None if no candidate could be evaluated.
+    """
+    start = dict(start)
+    x_start = np.array([start[j] for j in vary])
+
+    def joints_of(x: np.ndarray) -> dict[str, float]:
+        return {**start, **{j: float(v) for j, v in zip(vary, x)}}
+
+    def cost(x: np.ndarray) -> float:
+        if np.any(np.abs(x) > limit_rad):
+            return 1e6 + float(np.sum(np.abs(x)))  # outside the joint limits
+        T = fk(joints_of(x))
+        if T is None:
+            return 1e6
+        # aim error in degrees, plus a small preference for staying near the start
+        return aim_report(T, center).off_target_deg + 0.5 * float(np.sum(np.abs(x - x_start)))
+
+    offsets = (0.0, np.pi, -np.pi)
+    starts = []
+    for combo in np.array(np.meshgrid(*[offsets] * len(vary))).T.reshape(-1, len(vary)):
+        x0 = x_start + combo
+        if np.all(np.abs(x0) <= limit_rad):
+            starts.append(x0)
+
+    best = None
+    for x0 in starts:
+        x, value = _nelder_mead(cost, x0, step=0.2, max_evals=evals_per_start)
+        if value < 1e6 and (best is None or value < best[1]):
+            best = (x, value)
+    if best is None:
+        return None
+    joints = joints_of(best[0])
+    T = fk(joints)
+    return AutoAimResult(joints, aim_report(T, center), float(np.sum(np.abs(best[0] - x_start))))

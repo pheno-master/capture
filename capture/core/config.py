@@ -34,6 +34,8 @@ class RosSettings:
     ik_attempts: int = 10  # current/previous pose, then ik_fallback_seed, then random seeds
     ik_timeout_s: float = 0.05
     ik_fallback_seed: Mapping[str, float] = field(default_factory=dict)  # empty = home pose (all joints 0)
+    model_frame: str = "base_link"  # a link of the robot model, used for forward kinematics (--auto-aim)
+    joint_limit_rad: float = 2.6  # |joint| limit used by --auto-aim (JetCobot: 153 deg = 2.67 rad)
 
     def __post_init__(self) -> None:
         if self.mover not in ("move_group", "moveit_py"):

@@ -18,7 +18,7 @@ import rclpy
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
-from ..core.aim import aim_report
+from ..core.aim import aim_report, auto_aim
 from ..core.capture import FrameCapturer
 from ..core.config import ScanConfig, load_config, scan_dir_name, scan_metadata, sweep_joint
 from ..core.dataset_writer import DatasetWriter
@@ -53,6 +53,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--park", action="store_true", help="move the arm to the configured park pose and exit")
     p.add_argument("--aim", action="store_true",
                    help="show how the camera is aimed at views.center right now (for setting up base_sweep rings)")
+    p.add_argument("--auto-aim", action="store_true",
+                   help="find wrist joints (the last three arm joints) that point the camera at views.center; "
+                        "starts from --from-joints or the current pose; moves only with --apply")
+    p.add_argument("--from-joints", metavar="NAME=RAD,...", help="start pose for --auto-aim")
+    p.add_argument("--apply", action="store_true", help="with --auto-aim: move the arm to the result")
     p.add_argument("--plan-route", action="store_true",
                    help="plan the scan route with the plant obstacle and print it (the arm does not move)")
     return p.parse_args(argv)
@@ -350,6 +355,61 @@ def show_aim(node: Node, cfg: ScanConfig) -> None:
         print(f"\nas a base_sweep ring template:\n      - {others}")
 
 
+def print_aim(r, center) -> None:
+    print(f"  direction {r.azimuth_deg:6.1f} deg, elevation {r.elevation_deg:5.1f} deg, distance {r.radius_m:.3f} m, "
+          f"off target {r.off_target_deg:5.1f} deg, axis miss {r.axis_miss_m * 1000:.0f} mm "
+          f"(closest at z = {r.axis_height_m:+.3f} m)")
+
+
+def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | None, apply: bool) -> None:
+    """--auto-aim: wrist joints that aim the camera at views.center, via FK only."""
+    from .fk_client import FkClient
+
+    if len(cfg.ros.arm_joints) < 4:
+        raise RuntimeError("--auto-aim needs ros.arm_joints (it varies the last three)")
+    clock = RosClock(node)
+    poses = TfPoseSource(node, cfg.ros.base_frame, cfg.ros.camera_frame, cfg.ros.tf_timeout_s)
+    T_ee_cam = wait_for(lambda: poses.static_transform(cfg.ros.ee_link, cfg.ros.camera_frame),
+                        f"tf {cfg.ros.ee_link} <- {cfg.ros.camera_frame}", STARTUP_TIMEOUT_S, clock)
+    T_world_model = wait_for(lambda: poses.static_transform(cfg.ros.base_frame, cfg.ros.model_frame),
+                             f"tf {cfg.ros.base_frame} <- {cfg.ros.model_frame}", STARTUP_TIMEOUT_S, clock)
+    fk_client = FkClient(node, cfg.ros.ee_link, cfg.ros.model_frame)
+    if not fk_client.wait_for_service(STARTUP_TIMEOUT_S):
+        raise RuntimeError("no /compute_fk service: is move_group running?")
+
+    def fk(joints: dict[str, float]):
+        T_model_ee = fk_client.pose(joints)
+        return None if T_model_ee is None else T_world_model @ T_model_ee @ T_ee_cam
+
+    start = current_arm_joints(cfg, RosJointSource(node, cfg.ros.joint_states_topic), clock)
+    if from_joints:
+        start.update(from_joints)
+    center = cfg.views.center
+    T_start = fk(start)
+    if T_start is None:
+        raise RuntimeError("forward kinematics failed for the start pose")
+    print("start pose:")
+    print_aim(aim_report(T_start, center), center)
+
+    vary = list(cfg.ros.arm_joints[-3:])
+    print(f"searching {', '.join(vary)} (|joint| <= {cfg.ros.joint_limit_rad:.2f} rad); this takes a few seconds ...",
+          flush=True)
+    result = auto_aim(fk, start, vary, center, cfg.ros.joint_limit_rad)
+    if result is None:
+        print("no wrist configuration within the joint limits could be evaluated")
+        return
+    print("best pose:")
+    print_aim(result.report, center)
+    others = {k: round(v, 4) for k, v in result.joints.items() if k != sweep_joint(cfg)}
+    goto = ",".join(f"{k}={v:.4f}" for k, v in result.joints.items())
+    print(f"\n--goto-joints \"{goto}\"")
+    print(f"\nas a base_sweep path template:\n         joints: {others}")
+    if result.report.axis_miss_m > 0.02:
+        print("\n  -> still misses the axis by more than 20 mm: joints 1-3 may need a different pose")
+    if apply:
+        goto_joints(node, cfg, result.joints)
+
+
 def plan_route_only(node: Node, cfg: ScanConfig) -> None:
     """--plan-route: the route the scan would take, without moving the arm.
     It starts from the park pose if one is configured, otherwise from the
@@ -457,6 +517,8 @@ def main(argv: list[str] | None = None) -> None:
             print_joints(node, cfg)
         elif args.goto_joints:
             goto_joints(node, cfg, parse_joint_assignments(args.goto_joints))
+        elif args.auto_aim:
+            run_auto_aim(node, cfg, parse_joint_assignments(args.from_joints) if args.from_joints else None, args.apply)
         elif args.aim:
             show_aim(node, cfg)
         elif args.plan_route:
