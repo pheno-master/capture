@@ -18,7 +18,10 @@ from .model import CapturedFrame, CaptureFailure, CaptureOutcome
 
 @dataclass(frozen=True)
 class CaptureSettings:
-    settle_time_s: float = 0.5  # wait after motion before accepting images
+    """How images are taken. The defaults suit the JetCobot, so a scan config normally has no
+    capture: section; a key given there overrides the default."""
+
+    settle_time_s: float = 1.5  # wait after motion before accepting images (the arm still sways)
     image_timeout_s: float = 2.0  # how long to wait for a fresh image
     max_sync_dt_s: float = 0.05  # max |pose stamp − image stamp|
     # Stop the scan (where the arm is, without parking) after this many views in a row without an

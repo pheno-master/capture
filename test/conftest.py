@@ -25,5 +25,6 @@ def pose() -> np.ndarray:
 
 
 @pytest.fixture
-def example_config_path() -> Path:
-    return ROOT / "config" / "scan_example.yaml"
+def scan_config_path() -> Path:
+    """The config the robot scans with, so the tests check the real setup."""
+    return ROOT / "config" / "scan.yaml"

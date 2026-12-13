@@ -19,26 +19,42 @@ from .capture import CaptureSettings
 from .views import HemisphereSpec
 
 
+# The JetCobot as set up for scanning: arm hanging from the ceiling, camera on the gripper, ROS 2 Humble
+# with MoveIt's demo.launch.py, usb_cam, and start_robot.sh publishing scan_world.
+JETCOBOT_ARM_JOINTS = ("1_Joint", "2_Joint", "3_Joint", "4_Joint", "5_Joint", "6_Joint")
+# Hard joint limits (rad), inside the robot model's (+-3.05 / +-1.57) with a safety margin; the 5_Joint
+# servo drops moves to 3.03 rad. 6_Joint (wrist roll) is kept at 0..1.5: turning it to -1.4 pulled the
+# camera cable out. Every planned step is checked against these before the arm moves.
+JETCOBOT_JOINT_LIMITS = {"1_Joint": (-3.0, 3.0), "2_Joint": (-1.5, 1.5), "3_Joint": (-1.5, 1.5),
+                         "4_Joint": (-1.5, 1.5), "5_Joint": (-3.0, 3.0), "6_Joint": (0.0, 1.5)}
+# Joints whose bend direction (sign) an aim search keeps from its starting pose, so the elbow is never
+# flipped over by a search; flips happen only where the config's waypoints put them.
+JETCOBOT_KEEP_BEND = ("3_Joint",)
+
+
 @dataclass(frozen=True)
 class RosSettings:
-    base_frame: str = "base_link"  # world frame for all poses
+    """How to reach the robot and camera. The defaults are the JetCobot setup, so a scan config
+    normally has no ros: section; a key given there overrides the default."""
+
+    base_frame: str = "scan_world"  # world frame for all poses (z up, below the ceiling mount)
     camera_frame: str = "camera_optical_frame"  # must be the OPTICAL frame
-    ee_link: str = "link6_flange"  # link MoveIt moves; hand–eye is ee_link → camera_frame
-    planning_group: str = "arm"
-    image_topic: str = "/camera/image_raw"
-    camera_info_topic: str = "/camera/camera_info"
+    ee_link: str = "6_Link"  # link MoveIt moves; hand–eye is ee_link → camera_frame
+    planning_group: str = "arm_group"
+    image_topic: str = "/image_raw"  # usb_cam
+    camera_info_topic: str = "/camera_info"
     joint_states_topic: str = "/joint_states"
     tf_timeout_s: float = 0.5
     mover: str = "move_group"  # "move_group" (action to a running move_group) or "moveit_py"
-    arm_joints: tuple[str, ...] = ()  # joints of planning_group; enables IK + joint goals (move_group mover)
+    arm_joints: tuple[str, ...] = JETCOBOT_ARM_JOINTS  # joints of planning_group; enables IK + joint goals
     ik_attempts: int = 10  # current/previous pose, then ik_fallback_seed, then random seeds
     ik_timeout_s: float = 0.05
     ik_fallback_seed: Mapping[str, float] = field(default_factory=dict)  # empty = home pose (all joints 0)
-    model_frame: str = "base_link"  # a link of the robot model, used for forward kinematics (--auto-aim)
-    joint_limit_rad: float = 2.65  # --auto-aim fallback for joints without a limit in the robot model
-    # --auto-aim normally uses each joint's limits from the robot model (URDF). Tighter limits here, e.g.
-    # {1_Joint: [-2.67, 2.67]} for a servo that cannot reach the model's limit, take precedence.
-    joint_limits_rad: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+    model_frame: str = "base_link"  # a link of the robot model, used for forward kinematics
+    joint_limit_rad: float = 1.5  # fallback for joints in neither joint_limits_rad nor the robot model
+    # Limits used for planning and checking; joints not listed here use the robot model's limits.
+    joint_limits_rad: Mapping[str, tuple[float, float]] = field(default_factory=lambda: dict(JETCOBOT_JOINT_LIMITS))
+    keep_bend: tuple[str, ...] = JETCOBOT_KEEP_BEND  # aim searches keep these joints' sign from the start pose
 
     def __post_init__(self) -> None:
         if self.mover not in ("move_group", "moveit_py"):
@@ -71,16 +87,10 @@ class SweepPathSettings:
     # Each lists only the joints it changes (radians); the others keep their values.
     before: tuple[Mapping[str, float], ...] = ()
     after: tuple[Mapping[str, float], ...] = ()
-    # Narrower joint ranges for the aim search of this path, e.g. {3_Joint: [-1.55, 0.0]} keeps the
-    # elbow bent the same way as on the other paths, so the arm never flips it between rings.
-    limits: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.min_deg < self.max_deg:
             raise ValueError("a sweep path needs min_deg < max_deg")
-        for j, r in self.limits.items():
-            if len(r) != 2 or not r[0] < r[1]:
-                raise ValueError(f"a sweep path's limits for {j} must be [lo, hi] with lo < hi")
         if self.views < 1:
             raise ValueError("a sweep path needs at least one view")
         if self.azimuth_deg and (len(self.azimuth_deg) != 2 or not self.azimuth_deg[0] < self.azimuth_deg[1]
@@ -181,7 +191,6 @@ class ScanConfig:
             for i, p in enumerate(b.paths):
                 templates += [(f"paths[{i}].before[{k}]", w) for k, w in enumerate(p.before)]
                 templates += [(f"paths[{i}].after[{k}]", w) for k, w in enumerate(p.after)]
-                templates.append((f"paths[{i}].limits", p.limits))
             for where, joints in templates:
                 unknown = set(joints) - set(self.ros.arm_joints)
                 if unknown:

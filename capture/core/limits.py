@@ -51,3 +51,16 @@ def narrow_bounds(bounds: Mapping[str, tuple[float, float]],
             raise ValueError(f"limits for {j} [{lo}, {hi}] leave nothing within its range [{olo}, {ohi}]")
         out[j] = (nlo, nhi)
     return out
+
+
+def limit_violations(steps: Sequence[Mapping[str, float]], bounds: Mapping[str, tuple[float, float]],
+                     tolerance: float = 1e-4) -> list[tuple[int, str, float]]:
+    """(step index, joint, value) for every joint value outside its bounds.
+    A servo drops a whole command that has one joint out of range, so the
+    real arm then stays where it is while the planner thinks it moved."""
+    out = []
+    for i, joints in enumerate(steps):
+        for j, v in joints.items():
+            if j in bounds and not bounds[j][0] - tolerance <= v <= bounds[j][1] + tolerance:
+                out.append((i, j, float(v)))
+    return out

@@ -75,10 +75,15 @@ quaternions are (x, y, z, w) in ROS order. Images are BGR uint8 (OpenCV).
 
 ```sh
 colcon build --packages-select capture && source install/setup.bash
-ros2 run capture scan --config src/capture/config/scan_example.yaml --plan-only
-ros2 run capture scan --config src/capture/config/scan_example.yaml
+ros2 run capture scan --config src/capture/config/scan.yaml --plan-route
+ros2 run capture scan --config src/capture/config/scan.yaml
 ros2 run capture export_colmap /path/to/scan_dir /path/to/colmap/sparse/0
 ```
+
+`scan.yaml` is the scan the robot runs, and the one the tests
+check. It describes only the scan (half-rings, waypoints, plant cylinder, park
+pose); the robot setup, joint limits and capture settings are set in code
+(`RosSettings`, `JETCOBOT_JOINT_LIMITS`, `CaptureSettings`).
 
 Then check the scan with the Go tool before anything else:
 

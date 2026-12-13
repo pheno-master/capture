@@ -84,16 +84,26 @@ def _nearest(results: Sequence[AutoAimResult], template: Mapping[str, float], va
     return min(results, key=lambda r: max(abs(r.joints[j] - template[j]) for j in vary))
 
 
+def same_bend_bounds(bounds: Mapping[str, tuple[float, float]], start: Mapping[str, float],
+                     keep_bend: Sequence[str]) -> dict[str, tuple[float, float]]:
+    """`bounds` with each `keep_bend` joint limited to the side of 0 its start
+    value is on, so a search never flips that joint (e.g. the elbow) over."""
+    side = {j: ((-np.inf, 0.0) if start[j] < 0 else (0.0, np.inf)) for j in keep_bend if j in start and j in bounds}
+    return narrow_bounds(bounds, side)
+
+
 def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sweep_joint: str,
                        bounds: Mapping[str, tuple[float, float]], global_samples: int = 2000,
-                       log: Callable[[str], None] = lambda _msg: None, progress=None) -> ResolvedPath:
+                       log: Callable[[str], None] = lambda _msg: None, progress=None,
+                       keep_bend: Sequence[str] = ()) -> ResolvedPath:
     """The SweepPath for one config entry, with `aim` and `azimuth_deg` applied.
 
     The aim is first searched near the template (same arm configuration). If
     that falls short, e.g. because a joint reaches its limit, the whole joint
     range is searched (`global_samples` random poses; 0 = never) and of the
     poses that are good enough the one closest to the template is taken; it
-    may bend the arm differently, within the path's own `limits`. Raises ValueError if no pose is good enough
+    may bend the arm differently, but keeps the `keep_bend` joints on the side
+    of 0 the template has them. Raises ValueError if no pose is good enough
     or the base joint's range exceeds its limits."""
     template = {sweep_joint: 0.0, **{k: float(v) for k, v in p.joints.items() if k != sweep_joint}}
     T = fk(template)
@@ -104,7 +114,7 @@ def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sw
     if aimed:
         target = AimTarget(report.azimuth_deg, p.aim.elevation_deg, p.aim.distance_m)
         vary = [j for j in p.joints if j != sweep_joint]
-        search = narrow_bounds(bounds, p.limits)
+        search = same_bend_bounds(bounds, template, keep_bend)
         result = auto_aim(fk, template, vary, center, search, target=target, flips=False,
                           evals_per_start=120 * len(vary))
         short = "no pose could be evaluated" if result is None else \

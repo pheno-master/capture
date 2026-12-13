@@ -2,16 +2,56 @@ from datetime import datetime
 
 import pytest
 
+import yaml
+
+from capture.core.capture import CaptureSettings
 from capture.core.config import ParkSettings, RosSettings, ScanConfig, build_dataclass, load_config, scan_dir_name, scan_metadata
-from capture.core.views import hemisphere_views
+from capture.core.limits import limit_violations
+from capture.core.route import SweepPath, plan_sweep_paths
 
 
-def test_example_config_is_valid(example_config_path):
-    cfg = load_config(example_config_path)
+def test_scan_config_uses_the_robot_setup_from_code(scan_config_path):
+    raw = yaml.safe_load(scan_config_path.read_text())
+    assert "ros" not in raw and "capture" not in raw  # robot setup and capture settings live in code
+    cfg = load_config(scan_config_path)
     assert isinstance(cfg, ScanConfig)
-    assert isinstance(cfg.views.elevations_deg, tuple)
-    assert cfg.ros.camera_frame.endswith("optical_frame")
-    assert len(hemisphere_views(cfg.views)) > 0
+    assert cfg.ros == RosSettings() and cfg.capture == CaptureSettings()
+    assert cfg.motion.route == "base_sweep" and cfg.park.enabled and cfg.obstacle.enabled
+
+
+def test_scan_config_half_rings_cover_the_plant_all_round(scan_config_path):
+    paths = load_config(scan_config_path).motion.base_sweep.paths
+    assert sorted(p.ring for p in paths) == [0, 0, 1, 1, 2, 2]
+    for ring in (0, 1, 2):
+        sides = sorted(tuple(p.azimuth_deg) for p in paths if p.ring == ring)
+        assert sides == [(-95, 95), (85, 275)]  # two half-rings, 10 deg overlap at each seam
+    assert sum(p.views for p in paths) == 44
+
+
+def test_scan_config_fixed_poses_and_waypoints_are_inside_the_hard_limits(scan_config_path):
+    cfg = load_config(scan_config_path)
+    paths = cfg.motion.base_sweep.paths
+    fixed = [dict(p.joints) for p in paths if p.aim.elevation_deg is None and p.aim.distance_m is None]
+    fixed += [dict(w) for p in paths for w in (*p.before, *p.after)] + [dict(cfg.park.joints)]
+    assert limit_violations(fixed, cfg.ros.joint_limits_rad) == []
+
+
+def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(scan_config_path):
+    """The forearm points straight down when 2_Joint + 3_Joint = 0; that must only happen with
+    2_Joint near 1.5 (at the top), never with the arm hanging over the plant."""
+    cfg = load_config(scan_config_path)
+    paths = [SweepPath(p.ring, p.joints, -1.0, 1.0, p.views, p.before, p.after) for p in cfg.motion.base_sweep.paths]
+    route = plan_sweep_paths(paths, "1_Joint", dict(cfg.park.joints))
+    prev = dict(cfg.park.joints)
+    for step in route.steps:
+        a = prev["2_Joint"] + prev["3_Joint"]
+        b = step.joints["2_Joint"] + step.joints["3_Joint"]
+        if a * b <= 0 and a != b:
+            t = a / (a - b)
+            q2 = prev["2_Joint"] + t * (step.joints["2_Joint"] - prev["2_Joint"])
+            assert q2 > 1.4, f"forearm straight down with 2_Joint = {q2:.2f}"
+        prev = step.joints
+    assert route.capture_count() == 44
 
 
 def test_unknown_key_is_rejected():
@@ -25,11 +65,14 @@ def test_defaults_and_nested(tmp_path):
     p.write_text('{"output_root": "/data", "plant_id": "p7", "views": {"center": [0, 0, 0.1], "radius": 0.3}}')
     cfg = load_config(p)
     assert cfg.ros == RosSettings()
+    assert cfg.ros.base_frame == "scan_world" and cfg.ros.arm_joints[0] == "1_Joint"  # JetCobot defaults
+    assert cfg.ros.joint_limits_rad["5_Joint"] == (-3.0, 3.0) and cfg.ros.joint_limits_rad["6_Joint"] == (0.0, 1.5)
+    assert cfg.ros.keep_bend == ("3_Joint",) and cfg.capture.settle_time_s == 1.5
     assert cfg.views.center == (0, 0, 0.1)
 
 
-def test_metadata_and_dir_name(example_config_path):
-    cfg = load_config(example_config_path)
+def test_metadata_and_dir_name(scan_config_path):
+    cfg = load_config(scan_config_path)
     t = datetime(2026, 11, 20, 14, 3, 12)
     assert scan_dir_name("plant01", t) == "scan_2026-11-20T14-03-12_plant01"
     meta = scan_metadata(cfg, t)
@@ -147,3 +190,5 @@ def test_sweep_path_with_aim_azimuths_and_waypoints():
         SweepPathSettings(0, {}, azimuth_deg=(275, 85))
     with pytest.raises(KeyError):
         build_dataclass(SweepPathSettings, {"ring": 0, "joints": {}, "aim": {"elevation": 42}})
+    with pytest.raises(KeyError):  # joint limits are set in code, not per path
+        build_dataclass(SweepPathSettings, {"ring": 0, "joints": {}, "limits": {"3_Joint": [-1.5, 0.0]}})

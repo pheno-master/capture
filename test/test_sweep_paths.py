@@ -113,19 +113,23 @@ def test_resolve_searches_the_whole_range_when_the_nearby_search_falls_short():
         resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=0)
 
 
-def test_path_limits_keep_the_search_in_one_arm_configuration():
+def test_aim_search_keeps_the_bend_of_its_start_pose():
     from capture.core.limits import narrow_bounds
+    from capture.core.sweep_paths import same_bend_bounds
 
     bounds = {"b": (-2.65, 2.65), "q": (-1.55, 1.55), "r": (0.1, 0.4), "w": (-1.0, 1.0)}
     assert narrow_bounds(bounds, {"q": [-3.0, 0.0]})["q"] == (-1.55, 0.0)
     with pytest.raises(ValueError):
         narrow_bounds(bounds, {"q": [2.0, 3.0]})
-    # 50 deg needs q < -1.1 in the fake arm: forbidding that leaves only the local maximum (44 deg)
-    p = SweepPathSettings(2, {"q": 0.3, "r": 0.228, "w": 0.0}, aim=PathAimSettings(50, 0.22), limits={"q": [0.0, 1.55]})
+    assert same_bend_bounds(bounds, {"q": -0.2}, ["q"])["q"] == (-1.55, 0.0)
+    assert same_bend_bounds(bounds, {"q": 0.3}, ["q"])["q"] == (0.0, 1.55)
+    # 50 deg needs q < -1.1 in the fake arm: starting from q > 0 and keeping that bend, the search
+    # stops at the local maximum (44 deg) instead of flipping q over
+    p = SweepPathSettings(2, {"q": 0.3, "r": 0.228, "w": 0.0}, aim=PathAimSettings(50, 0.22))
     with pytest.raises(ValueError, match="44"):
-        resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=300)
-    p = SweepPathSettings(2, {"q": 0.3, "r": 0.228, "w": 0.0}, aim=PathAimSettings(44, 0.22), limits={"q": [0.0, 1.55]})
-    resolved = resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=300)
+        resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=300, keep_bend=["q"])
+    p = SweepPathSettings(2, {"q": 0.3, "r": 0.228, "w": 0.0}, aim=PathAimSettings(44, 0.22))
+    resolved = resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=300, keep_bend=["q"])
     assert 0.0 <= resolved.path.template["q"] <= 1.55
 
 
@@ -133,3 +137,11 @@ def test_route_joint_ranges_include_start_and_waypoints():
     a = SweepPath(0, {"j5": 0.1}, -0.5, 0.5, 2, after=({"j5": 3.0},))
     route = plan_sweep_paths([a], "j1", {"j1": 1.0, "j5": 0.2})
     assert route.joint_ranges() == {"j1": (-0.5, 1.0), "j5": (0.1, 3.0)}
+
+
+def test_limit_violations_find_joints_a_servo_would_reject():
+    from capture.core.limits import limit_violations
+
+    bounds = {"5_Joint": (-3.02, 3.02), "6_Joint": (-1.57, 1.57)}
+    steps = [{"5_Joint": 3.0192, "6_Joint": 1.27}, {"5_Joint": 3.03, "6_Joint": 1.27}, {"1_Joint": 9.0}]
+    assert limit_violations(steps, bounds) == [(1, "5_Joint", 3.03)]

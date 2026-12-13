@@ -24,7 +24,7 @@ from ..core.config import ScanConfig, load_config, scan_dir_name, scan_metadata,
 from ..core.dataset_writer import DatasetWriter
 from ..core.image_io import Cv2ImageWriter
 from ..core.geometry import camera_target_to_ee_target, make_transform
-from ..core.limits import search_bounds, urdf_joint_limits
+from ..core.limits import limit_violations, search_bounds, urdf_joint_limits
 from ..core.motion import RollSearchMover, roll_about_optical_axis
 from ..core.parking import JointParker, parse_joint_assignments
 from ..core.route import Route, RouteMover, SweepPath, plan_base_sweep, plan_route, plan_sweep_paths
@@ -323,6 +323,22 @@ def plan_scan_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: di
 
 def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: dict[str, float],
                           fk=None) -> Route:
+    """The planned route, refused if any step has a joint outside its limits
+    (robot model, or ros.joint_limits_rad for servos that stop earlier)."""
+    route = _plan_configured_route(node, cfg, T_ee_cam, start, fk)
+    if cfg.ros.arm_joints:
+        bounds = joint_search_bounds(node, cfg, list(cfg.ros.arm_joints), margin=0.0)
+        bad = limit_violations([s.joints for s in route.steps], bounds)
+        if bad:
+            lines = "\n".join(f"  step {i}: {j} = {v:+.4f} rad, allowed {bounds[j][0]:+.4f} .. {bounds[j][1]:+.4f}"
+                               for i, j, v in bad)
+            raise RuntimeError("the route has joints outside their limits; the servo would ignore those moves "
+                               f"(the real arm stays put while MoveIt thinks it moved):\n{lines}")
+    return route
+
+
+def _plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: dict[str, float],
+                           fk=None) -> Route:
     """The route for motion.route: an IK-planned sweep, or base-joint-only rings.
     Base-sweep paths with `aim` or `azimuth_deg` need `fk` (camera forward kinematics)."""
     if cfg.motion.route == "base_sweep":
@@ -336,7 +352,8 @@ def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, sta
                 resolved = []
                 for i, p in enumerate(b.paths):
                     resolved.append(resolve_sweep_path(
-                        p, fk, cfg.views.center, sweep_joint(cfg), bounds, log=lambda m: print(m, flush=True),
+                        p, fk, cfg.views.center, sweep_joint(cfg), bounds, keep_bend=cfg.ros.keep_bend,
+                        log=lambda m: print(m, flush=True),
                         progress=lambda done, total: print(f"  {done}/{total} samples", flush=True)))
                     print_resolved_path(i, resolved[-1], cfg)
                 paths = [r.path for r in resolved]
@@ -445,7 +462,8 @@ def print_aim(r, center) -> None:
           f"(closest at z = {r.axis_height_m:+.3f} m)")
 
 
-def joint_search_bounds(node: Node, cfg: ScanConfig, vary: list[str]) -> dict[str, tuple[float, float]]:
+def joint_search_bounds(node: Node, cfg: ScanConfig, vary: list[str],
+                        margin: float = 0.02) -> dict[str, tuple[float, float]]:
     """Per-joint search bounds: config overrides, else the robot model's limits
     (from /robot_description), else ros.joint_limit_rad. Printed for checking."""
     from .robot_model import fetch_robot_description
@@ -454,8 +472,9 @@ def joint_search_bounds(node: Node, cfg: ScanConfig, vary: list[str]) -> dict[st
     model = urdf_joint_limits(xml) if xml else {}
     if not model:
         print(f"no joint limits from /robot_description: using +-{cfg.ros.joint_limit_rad:.2f} rad")
-    bounds = search_bounds(vary, model, cfg.ros.joint_limits_rad, cfg.ros.joint_limit_rad)
-    source = {j: "config" if j in cfg.ros.joint_limits_rad else ("model" if j in model else "fallback") for j in vary}
+    bounds = search_bounds(vary, model, cfg.ros.joint_limits_rad, cfg.ros.joint_limit_rad, margin)
+    source = {j: "hard limit" if j in cfg.ros.joint_limits_rad else ("model" if j in model else "fallback")
+              for j in vary}
     print("joint limits used: " + ", ".join(f"{j} [{lo:+.2f}, {hi:+.2f}] ({source[j]})"
                                              for j, (lo, hi) in bounds.items()))
     return bounds
