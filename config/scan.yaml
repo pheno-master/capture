@@ -63,28 +63,26 @@ motion:
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A2
       # ---------------------------------------------------------------- side B
-      - ring: 2                     # fitted at the start: 5_Joint must stay below 2.85 (the servo
-        views: 6                    # drops moves near 3.0), so the camera points a little beside the centre
+      - ring: 2                     # planned: elevation 50.0 deg, distance 0.220 m, 13.8 deg off target
+        views: 6                    # (5_Joint capped at 2.85: the camera points a little beside the centre)
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 50, distance_m: 0.22}
-        joints: {2_Joint: -0.1743, 3_Joint: -1.5000, 4_Joint: 0.8008, 5_Joint: 3.0000, 6_Joint: 1.3378}
+        joints: {2_Joint: -0.1708, 3_Joint: -1.4631, 4_Joint: 0.7972, 5_Joint: 2.8500, 6_Joint: 1.3313}
         before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
           - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
           - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
           - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # turn the wrist to side B, then down into B2
-      - ring: 1                     # fitted at the start (5_Joint below 2.85), collision-free
+      - ring: 1                     # planned: elevation 40.7 deg, distance 0.220 m, 8.3 deg off target
         views: 8
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 42, distance_m: 0.22}
-        joints: {2_Joint: -0.3778, 3_Joint: -1.1964, 4_Joint: 0.8310, 5_Joint: 2.9967, 6_Joint: 0.6864}
-      - ring: 0                     # fitted at the start (5_Joint below 2.85)
+        joints: {2_Joint: -0.3936, 3_Joint: -1.1710, 4_Joint: 0.8560, 5_Joint: 2.8499, 6_Joint: 0.3674}
+      - ring: 0                     # planned: elevation 35.9 deg, distance 0.228 m, 10.0 deg off target
         views: 8
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 37, distance_m: 0.228}
-        joints: {2_Joint: -0.9661, 3_Joint: -0.0356, 4_Joint: 0.3603, 5_Joint: 2.9992, 6_Joint: 0.8560}
+        joints: {2_Joint: -0.9936, 3_Joint: -0.0004, 4_Joint: 0.4127, 5_Joint: 2.8500, 6_Joint: 0.5153}
         after:                      # crossing back B -> A, then the scan ends at the park pose
-          - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant
+          - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # wrist as on the way in (B0's wrist puts the gripper into the plant over it)
+          - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant (same pose as on the way in)
           - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist back to the park orientation
           - {2_Joint: 1.50, 3_Joint: -1.50}               # swing up to side A still folded
           - {2_Joint: 1.50, 3_Joint: -1.05}               # retract on side A
