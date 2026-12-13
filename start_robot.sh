@@ -20,7 +20,7 @@ ARM_PORT=/dev/ttyUSB0            # serial port and baud rate of the arm (same as
 ARM_BAUD=1000000
 VIDEO_DEVICE=/dev/video0
 ROS_DOMAIN=""                    # set a number (e.g. 0) only if your terminals need it
-CONFIG=~/jetcobot_ws/src/capture/config/scan_ceiling.yaml
+CONFIG=~/jetcobot_ws/src/capture/config/scan.yaml
 # -----------------------------------------------------------------------------
 
 SETUP="source /opt/ros/humble/setup.bash && source ~/jetcobot_colcon_ws/install/setup.bash && source ~/jetcobot_ws/install/setup.bash"

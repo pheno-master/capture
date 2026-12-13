@@ -6,7 +6,7 @@
 # Each ring is two half-rings. Within a half-ring only 1_Joint turns, which
 # carries the camera around the plant at a fixed elevation and distance.
 #   side A: the arm leans to one side (2_Joint > 0), covers plant directions 85..275 deg
-#   side B: the mirrored side (2_Joint < 0, wrist turned ~173 deg), covers -95..95 deg
+#   side B: the mirrored side (2_Joint < 0, wrist turned ~163 deg), covers -95..95 deg
 # The two sides overlap by 10 deg at each seam.
 #
 # Ring 0 uses the two poses measured on the robot. Rings 1 and 2 start from
@@ -40,8 +40,8 @@ motion:
   base_sweep:
     transit_via_park: false         # sides are switched once, through the crossing waypoints below
     paths:
-      # Joint limits are set in code (+-3.0 rad for 1_Joint and 5_Joint, 0..1.5 for the wrist roll
-      # 6_Joint because of the camera cable, +-1.5 for the others). Paths with aim: are fitted inside
+      # Joint limits are set in code (+-3.0 rad for 1_Joint, +-2.85 for 5_Joint, 0..1.5 for the wrist
+      # roll 6_Joint because of the camera cable, +-1.5 for the others). Paths with aim: are fitted inside
       # them by --plan-route, keeping the elbow bent as in the given joints; paste the printed joints
       # back and delete aim: to freeze them.
       # The elbow is bent the same way (3_Joint <= 0) everywhere except A2, which needs it bent the
@@ -63,22 +63,25 @@ motion:
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A2
       # ---------------------------------------------------------------- side B
-      - ring: 2                     # planned: elevation 50.0 deg, distance 0.220 m, 2.8 deg off target
-        views: 6
+      - ring: 2                     # fitted at the start: 5_Joint must stay below 2.85 (the servo
+        views: 6                    # drops moves near 3.0), so the camera points a little beside the centre
         azimuth_deg: [-95, 95]
+        aim: {elevation_deg: 50, distance_m: 0.22}
         joints: {2_Joint: -0.1743, 3_Joint: -1.5000, 4_Joint: 0.8008, 5_Joint: 3.0000, 6_Joint: 1.3378}
         before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
           - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
           - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
-          - {4_Joint: 0.0, 5_Joint: 3.0, 6_Joint: 0.9}    # turn the wrist to side B, then down into B2
-      - ring: 1                     # planned: elevation 42.0 deg, distance 0.220 m, 0.0 deg off target
-        views: 8                    # (collision-free: the first fit put the gripper into the plant)
-        azimuth_deg: [-95, 95]
-        joints: {2_Joint: -0.3778, 3_Joint: -1.1964, 4_Joint: 0.8310, 5_Joint: 2.9967, 6_Joint: 0.6864}
-      - ring: 0                     # planned: elevation 36.7 deg, distance 0.229 m, 1.2 deg off target
+          - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # turn the wrist to side B, then down into B2
+      - ring: 1                     # fitted at the start (5_Joint below 2.85), collision-free
         views: 8
         azimuth_deg: [-95, 95]
+        aim: {elevation_deg: 42, distance_m: 0.22}
+        joints: {2_Joint: -0.3778, 3_Joint: -1.1964, 4_Joint: 0.8310, 5_Joint: 2.9967, 6_Joint: 0.6864}
+      - ring: 0                     # fitted at the start (5_Joint below 2.85)
+        views: 8
+        azimuth_deg: [-95, 95]
+        aim: {elevation_deg: 37, distance_m: 0.228}
         joints: {2_Joint: -0.9661, 3_Joint: -0.0356, 4_Joint: 0.3603, 5_Joint: 2.9992, 6_Joint: 0.8560}
         after:                      # crossing back B -> A, then the scan ends at the park pose
           - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant

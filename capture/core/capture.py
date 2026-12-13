@@ -27,6 +27,11 @@ class CaptureSettings:
     # Stop the scan (where the arm is, without parking) after this many views in a row without an
     # image: the camera is probably lost, e.g. its cable pulled out. 0 = never stop.
     stop_after_failed_views: int = 2
+    # Stop the scan (where the arm is, without parking) if the image changes less than this (0-255,
+    # block means) although the arm was sent at least min_move_rad further: the real arm did not
+    # follow (e.g. the servo firmware dropped the move). 0 = never check.
+    min_image_change: float = 2.0
+    min_move_rad: float = 0.1
 
     def __post_init__(self) -> None:
         if (self.settle_time_s < 0 or self.image_timeout_s <= 0 or self.max_sync_dt_s < 0

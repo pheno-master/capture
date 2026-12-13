@@ -665,7 +665,9 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
 
         capturer = FrameCapturer(images, poses, joints, clock, cfg.capture)
         summary = ScanSession(mover, capturer, writer, clock, parker=parker, before_views=before_views,
-                              stop_after_failed_captures=cfg.capture.stop_after_failed_views).run(views)
+                              stop_after_failed_captures=cfg.capture.stop_after_failed_views,
+                              min_image_change=cfg.capture.min_image_change,
+                              min_move_rad=cfg.capture.min_move_rad).run(views)
         if route is not None:
             summary.planned += len(route.unreachable)
         writer.finalize(summary)
@@ -673,8 +675,8 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
             f"captured {summary.captured}/{summary.planned} views in {summary.total_time_s:.1f} s -> {out_dir}")
         if summary.stopped:
             node.get_logger().error(
-                f"scan stopped early: {summary.stopped}\n  The arm was NOT parked. Check the camera and its "
-                f"cable, then park with --park (from side B that move goes straight across, around the plant cylinder).")
+                f"scan stopped early: {summary.stopped}\n  The arm was NOT parked. Check the arm, the camera and "
+                f"its cable, then park with --park (from side B that move goes straight across, around the plant cylinder).")
         return out_dir
 
     return with_obstacle(obstacle, scan)

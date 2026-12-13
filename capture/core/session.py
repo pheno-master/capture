@@ -6,6 +6,7 @@ import logging
 from typing import Callable, Protocol, Sequence
 
 from .interfaces import Clock, FrameSink, Mover
+from .motion_check import image_change, joint_move
 from .model import CaptureFailure, CaptureOutcome, ScanSummary, ViewFailure
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,8 @@ class ScanSession:
         parker: Parker | None = None,
         before_views: Callable[[], None] | None = None,
         stop_after_failed_captures: int = 0,
+        min_image_change: float = 0.0,
+        min_move_rad: float = 0.1,
     ) -> None:
         self._mover = mover
         self._capturer = capturer
@@ -47,6 +50,10 @@ class ScanSession:
         self._before_views = before_views
         self._stop_after = stop_after_failed_captures  # 0 = never stop
         self._failed_in_a_row = 0
+        self._min_image_change = min_image_change  # 0 = do not check that the real arm moved
+        self._min_move = min_move_rad
+        self._last_frame = None  # (image, joints) of the last captured view
+        self._arm_stuck = ""
 
     def run(self, views: Sequence) -> ScanSummary:
         """Views are whatever the mover accepts: camera poses (T_world_cam) or
@@ -57,18 +64,25 @@ class ScanSession:
         After `stop_after_failed_captures` captures in a row without a frame
         the camera is probably lost (e.g. its cable pulled out): the scan
         stops where it is, WITHOUT parking, since moving on could pull the
-        cable further. summary.stopped says why."""
+        cable further. summary.stopped says why. The same happens when the
+        image hardly changes although the arm was sent at least min_move_rad
+        further (`min_image_change` > 0): the real arm did not follow."""
         if self._parker is not None and not self._parker.park():
             raise RuntimeError("could not move to the park pose; scan not started")
         if self._before_views is not None:
             self._before_views()
         summary = ScanSummary(planned=sum(1 for v in views if _captures(v)))
         self._failed_in_a_row = 0
+        self._last_frame, self._arm_stuck = None, ""
         try:
             start = self._clock.now()
             for index, T_world_cam in enumerate(views):
                 status = self._scan_view(index, T_world_cam, summary)
                 self._on_progress(index, len(views), status)
+                if self._arm_stuck:
+                    summary.stopped = f"{self._arm_stuck} at view {index + 1}/{len(views)}"
+                    log.error("scan stopped: %s. The arm stays where it is (not parked).", summary.stopped)
+                    break
                 if 0 < self._stop_after <= self._failed_in_a_row:
                     summary.stopped = (f"{self._failed_in_a_row} views in a row without an image at view "
                                        f"{index + 1}/{len(views)}: camera lost?")
@@ -98,6 +112,16 @@ class ScanSession:
             return self._fail(index, outcome.reason, summary)
 
         self._failed_in_a_row = 0
+        joints = getattr(T_world_cam, "joints", None)
+        if self._min_image_change > 0 and self._last_frame is not None:
+            last_image, last_joints = self._last_frame
+            sent = joint_move(last_joints, joints)
+            change = image_change(last_image, outcome.image)
+            if sent >= self._min_move and change < self._min_image_change:
+                self._arm_stuck = (f"the real arm did not move: the image changed by {change:.1f} "
+                                   f"although the arm was sent {sent:.2f} rad further")
+                return self._fail(index, self._arm_stuck, summary)
+        self._last_frame = (outcome.image, joints)
         self._sink.add_frame(outcome)
         summary.captured += 1
         return "captured"
