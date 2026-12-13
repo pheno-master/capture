@@ -21,9 +21,13 @@ class CaptureSettings:
     settle_time_s: float = 0.5  # wait after motion before accepting images
     image_timeout_s: float = 2.0  # how long to wait for a fresh image
     max_sync_dt_s: float = 0.05  # max |pose stamp − image stamp|
+    # Stop the scan (where the arm is, without parking) after this many views in a row without an
+    # image: the camera is probably lost, e.g. its cable pulled out. 0 = never stop.
+    stop_after_failed_views: int = 2
 
     def __post_init__(self) -> None:
-        if self.settle_time_s < 0 or self.image_timeout_s <= 0 or self.max_sync_dt_s < 0:
+        if (self.settle_time_s < 0 or self.image_timeout_s <= 0 or self.max_sync_dt_s < 0
+                or self.stop_after_failed_views < 0):
             raise ValueError(f"invalid capture settings: {self}")
 
 

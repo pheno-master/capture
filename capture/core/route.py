@@ -63,6 +63,16 @@ class Route:
     def capture_count(self) -> int:
         return sum(1 for s in self.steps if s.capture)
 
+    def joint_ranges(self) -> dict[str, tuple[float, float]]:
+        """Lowest and highest value of each joint over the route (rad), start included,
+        e.g. to check how far the wrist turns the camera cable."""
+        ranges: dict[str, tuple[float, float]] = {}
+        for joints in [self.start, *(s.joints for s in self.steps)]:
+            for j, v in joints.items():
+                lo, hi = ranges.get(j, (v, v))
+                ranges[j] = (min(lo, v), max(hi, v))
+        return ranges
+
     def joint_steps(self) -> list[float]:
         """Largest single-joint change (rad) of each move, starting from `start`."""
         out, prev = [], self.start

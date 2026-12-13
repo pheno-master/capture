@@ -383,6 +383,11 @@ def print_route(route: Route, cfg: ScanConfig, fk=None) -> None:
             flag += "  <-- camera low over the plant"
         print(f"{i:4d} {view} {step.ring:4d} {step.path:4d}  {position:^26}  "
               f"{np.degrees(step.joints[sj]):14.1f}  {np.degrees(move):6.1f} deg{flag}")
+    ranges = route.joint_ranges()
+    if ranges:
+        print("\njoint ranges over the scan (the camera cable must allow the wrist ranges):")
+        for j, (lo, hi) in ranges.items():
+            print(f"  {j:>8}: {np.degrees(lo):+7.1f} .. {np.degrees(hi):+7.1f} deg  ({np.degrees(hi - lo):5.1f} deg)")
     print(f"\n{route.capture_count()} views in the route", end="")
     print(f"; unreachable (no collision-free IK): {list(route.unreachable)}" if route.unreachable else "")
 
@@ -602,13 +607,17 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
             writer.add_metadata("unreachable_views", list(route.unreachable))
 
         capturer = FrameCapturer(images, poses, joints, clock, cfg.capture)
-        summary = ScanSession(mover, capturer, writer, clock, parker=parker,
-                              before_views=before_views).run(views)
+        summary = ScanSession(mover, capturer, writer, clock, parker=parker, before_views=before_views,
+                              stop_after_failed_captures=cfg.capture.stop_after_failed_views).run(views)
         if route is not None:
             summary.planned += len(route.unreachable)
         writer.finalize(summary)
         node.get_logger().info(
             f"captured {summary.captured}/{summary.planned} views in {summary.total_time_s:.1f} s -> {out_dir}")
+        if summary.stopped:
+            node.get_logger().error(
+                f"scan stopped early: {summary.stopped}\n  The arm was NOT parked. Check the camera and its "
+                f"cable, then park with --park (from side B that move goes straight across, around the plant cylinder).")
         return out_dir
 
     return with_obstacle(obstacle, scan)

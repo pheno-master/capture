@@ -36,6 +36,7 @@ class ScanSession:
         on_progress: ProgressCallback | None = None,
         parker: Parker | None = None,
         before_views: Callable[[], None] | None = None,
+        stop_after_failed_captures: int = 0,
     ) -> None:
         self._mover = mover
         self._capturer = capturer
@@ -44,25 +45,38 @@ class ScanSession:
         self._on_progress = on_progress or _log_progress
         self._parker = parker
         self._before_views = before_views
+        self._stop_after = stop_after_failed_captures  # 0 = never stop
+        self._failed_in_a_row = 0
 
     def run(self, views: Sequence) -> ScanSummary:
         """Views are whatever the mover accepts: camera poses (T_world_cam) or
         planned route steps. Park, call before_views (e.g. "place the plant"), scan every view,
         and park again, also if the scan fails or is interrupted. Parking and
-        waiting are not counted in the summary's times."""
+        waiting are not counted in the summary's times.
+
+        After `stop_after_failed_captures` captures in a row without a frame
+        the camera is probably lost (e.g. its cable pulled out): the scan
+        stops where it is, WITHOUT parking, since moving on could pull the
+        cable further. summary.stopped says why."""
         if self._parker is not None and not self._parker.park():
             raise RuntimeError("could not move to the park pose; scan not started")
         if self._before_views is not None:
             self._before_views()
         summary = ScanSummary(planned=sum(1 for v in views if _captures(v)))
+        self._failed_in_a_row = 0
         try:
             start = self._clock.now()
             for index, T_world_cam in enumerate(views):
                 status = self._scan_view(index, T_world_cam, summary)
                 self._on_progress(index, len(views), status)
+                if 0 < self._stop_after <= self._failed_in_a_row:
+                    summary.stopped = (f"{self._failed_in_a_row} views in a row without an image at view "
+                                       f"{index + 1}/{len(views)}: camera lost?")
+                    log.error("scan stopped: %s The arm stays where it is (not parked).", summary.stopped)
+                    break
             summary.total_time_s = self._clock.now() - start
         finally:
-            if self._parker is not None and not self._parker.park():
+            if self._parker is not None and not summary.stopped and not self._parker.park():
                 log.warning("could not move back to the park pose")
         return summary
 
@@ -80,8 +94,10 @@ class ScanSession:
         outcome, capture_s = self._timed(self._capturer.capture)
         summary.capture_time_s += capture_s
         if isinstance(outcome, CaptureFailure):
+            self._failed_in_a_row += 1
             return self._fail(index, outcome.reason, summary)
 
+        self._failed_in_a_row = 0
         self._sink.add_frame(outcome)
         summary.captured += 1
         return "captured"

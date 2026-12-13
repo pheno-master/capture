@@ -152,9 +152,11 @@ class ScanSummary:
     motion_time_s: float = 0.0
     capture_time_s: float = 0.0
     total_time_s: float = 0.0
+    stopped: str = ""  # why the scan stopped early ("" = it ran to the end)
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "stopped": self.stopped,
             "planned": self.planned,
             "captured": self.captured,
             "failures": [f.to_dict() for f in self.failures],

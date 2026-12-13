@@ -127,3 +127,9 @@ def test_path_limits_keep_the_search_in_one_arm_configuration():
     p = SweepPathSettings(2, {"q": 0.3, "r": 0.228, "w": 0.0}, aim=PathAimSettings(44, 0.22), limits={"q": [0.0, 1.55]})
     resolved = resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=300)
     assert 0.0 <= resolved.path.template["q"] <= 1.55
+
+
+def test_route_joint_ranges_include_start_and_waypoints():
+    a = SweepPath(0, {"j5": 0.1}, -0.5, 0.5, 2, after=({"j5": 3.0},))
+    route = plan_sweep_paths([a], "j1", {"j1": 1.0, "j5": 0.2})
+    assert route.joint_ranges() == {"j1": (-0.5, 1.0), "j5": (0.1, 3.0)}

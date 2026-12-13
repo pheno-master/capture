@@ -117,3 +117,26 @@ def test_parks_again_when_scan_is_interrupted(views):
     with pytest.raises(KeyboardInterrupt):
         session.run(views)
     assert log == ["park", "park"]
+
+
+def test_stops_in_place_when_the_camera_is_lost(views):
+    clock, sink, log, progress = FakeClock(), MemorySink(), [], []
+    mover = FakeMover(clock)
+    outcomes = [frame(views[0]), CaptureFailure("no image"), CaptureFailure("no image")]
+    session = ScanSession(mover, ScriptedCapturer(clock, outcomes), sink, clock,
+                          lambda i, n, s: progress.append(s), parker=RecordingParker(log),
+                          stop_after_failed_captures=2)
+    summary = session.run(views)
+    assert summary.stopped and "camera" in summary.stopped
+    assert len(mover.requests) == 3  # the 4th view is never visited
+    assert log == ["park"]  # parked before the scan, but not after it stopped
+    assert summary.captured == 1 and len(summary.failures) == 2
+    assert summary.to_dict()["stopped"] == summary.stopped
+
+
+def test_single_missing_images_do_not_stop_the_scan(views):
+    clock = FakeClock()
+    outcomes = [CaptureFailure("no image"), frame(views[1]), CaptureFailure("no image"), frame(views[3])]
+    summary = ScanSession(FakeMover(clock), ScriptedCapturer(clock, outcomes), MemorySink(), clock,
+                          lambda *a: None, stop_after_failed_captures=2).run(views)
+    assert not summary.stopped and summary.captured == 2
