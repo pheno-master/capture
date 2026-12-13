@@ -72,11 +72,10 @@ motion:
           - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
           - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
           - {4_Joint: 0.0, 5_Joint: 3.0, 6_Joint: 0.9}    # turn the wrist to side B, then down into B2
-      - ring: 1                     # searched: the fit inside the limits put the gripper into the plant
-        views: 8
+      - ring: 1                     # planned: elevation 42.0 deg, distance 0.220 m, 0.0 deg off target
+        views: 8                    # (collision-free: the first fit put the gripper into the plant)
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 42, distance_m: 0.22}
-        joints: {2_Joint: -0.7301, 3_Joint: -0.3915, 4_Joint: 0.4005, 5_Joint: 3.0190, 6_Joint: 1.5500}
+        joints: {2_Joint: -0.3778, 3_Joint: -1.1964, 4_Joint: 0.8310, 5_Joint: 2.9967, 6_Joint: 0.6864}
       - ring: 0                     # planned: elevation 36.7 deg, distance 0.229 m, 1.2 deg off target
         views: 8
         azimuth_deg: [-95, 95]
