@@ -289,10 +289,23 @@ def build_camera_fk(node: Node, cfg: ScanConfig, poses: TfPoseSource, clock: Ros
     fk_client = FkClient(node, cfg.ros.ee_link, cfg.ros.model_frame)
     if not fk_client.wait_for_service(STARTUP_TIMEOUT_S):
         raise RuntimeError("no /compute_fk service: is move_group running?")
+    home = {j: 0.0 for j in cfg.ros.arm_joints}
+    if not fk_client.wait_until_answering(home, STARTUP_TIMEOUT_S):
+        raise RuntimeError(f"forward kinematics does not work yet: {fk_client.last_error} "
+                           f"(link {cfg.ros.ee_link}, frame {cfg.ros.model_frame}). If move_group was just "
+                           f"started, wait until it prints 'You can start planning now!' and try again.")
+
+    failures = [0]
 
     def fk(joints):
         T_model_ee = fk_client.pose(dict(joints))
-        return None if T_model_ee is None else T_world_model @ T_model_ee @ T_ee_cam
+        if T_model_ee is None:
+            failures[0] += 1
+            if failures[0] <= 3:  # say why, without flooding the output during a search
+                values = ", ".join(f"{k}={v:.3f}" for k, v in joints.items())
+                node.get_logger().warning(f"forward kinematics failed ({fk_client.last_error}) for {values}")
+            return None
+        return T_world_model @ T_model_ee @ T_ee_cam
     return fk
 
 
