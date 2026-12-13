@@ -37,7 +37,8 @@ motion:
     transit_via_park: false         # sides are switched once, through the crossing waypoints below
     paths:
       # All poses keep the elbow bent the same way (3_Joint <= 0), so the arm never flips it over.
-      # Joints from --plan-route are pasted in; only A2 is still searched (aim:).
+      # Joints from --plan-route are pasted in, so planning needs no search. To re-plan a ring, add
+      # aim: {elevation_deg: .., distance_m: ..} (and limits: {3_Joint: [-1.55, 0.0]}) back to it.
       # ---------------------------------------------------------------- side A
       - ring: 0                     # measured: elevation 37.0 deg, distance 0.228 m, 4.6 deg off target
         views: 8
@@ -47,12 +48,10 @@ motion:
         views: 8
         azimuth_deg: [85, 275]
         joints: {2_Joint: 1.5353, 3_Joint: -1.3162, 4_Joint: 0.5096, 5_Joint: 0.2951, 6_Joint: 0.6225}
-      - ring: 2                     # searched from A1, with the elbow bent like on every other path
+      - ring: 2                     # planned: elevation 49.9 deg, distance 0.220 m, 0.0 deg off target
         views: 6
         azimuth_deg: [85, 275]
-        aim: {elevation_deg: 50, distance_m: 0.22}
-        limits: {3_Joint: [-1.55, 0.0]}
-        joints: {2_Joint: 1.5353, 3_Joint: -1.3162, 4_Joint: 0.5096, 5_Joint: 0.2951, 6_Joint: 0.6225}
+        joints: {2_Joint: 1.5498, 3_Joint: -1.4806, 4_Joint: 0.8062, 5_Joint: 0.0999, 6_Joint: -1.3751}
       # ---------------------------------------------------------------- side B
       - ring: 2                     # planned: elevation 50.0 deg, distance 0.220 m, 0.5 deg off target
         views: 6
