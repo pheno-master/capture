@@ -23,6 +23,8 @@ setup(
         "console_scripts": [
             "scan = capture.ros.scan_node:main",
             "export_colmap = capture.tools.export_colmap:main",
+            "check_motion = capture.tools.check_motion:main",
+            "read_arm = capture.tools.read_arm:main",
         ],
     },
 )
