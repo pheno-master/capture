@@ -78,3 +78,55 @@ obstacle: {enabled: true, center: [0, 0, -0.6], radius: 0.15, height: 0.25}
     p.write_text(p.read_text() + "motion: {sweep_joint: j9}\n")
     with pytest.raises(ValueError, match="sweep_joint"):
         load_config(p)
+
+
+def test_base_sweep_settings(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("""
+output_root: /tmp
+plant_id: p
+views: {center: [0, 0, -0.5], radius: 0.2}
+ros: {arm_joints: [j1, j2, j3]}
+motion:
+  route: base_sweep
+  base_sweep:
+    rings:
+      - {j2: 1.0, j3: -0.5}
+      - {j2: 1.2, j3: -0.4}
+    views_per_ring: [12, 8]
+""")
+    cfg = load_config(p)
+    assert cfg.motion.base_sweep.counts() == (12, 8)
+    assert cfg.motion.base_sweep.rings[1] == {"j2": 1.2, "j3": -0.4}
+    p.write_text(p.read_text().replace("j3: -0.4", "j9: -0.4"))
+    with pytest.raises(ValueError, match="j9"):
+        load_config(p)
+    text = p.read_text()
+    p.write_text(text[:text.index("  base_sweep:")] + "  base_sweep: {}\n")
+    with pytest.raises(ValueError, match="needs motion.base_sweep.rings"):
+        load_config(p)
+
+
+def test_base_sweep_paths(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("""
+output_root: /tmp
+plant_id: p
+views: {center: [0, 0, -0.5], radius: 0.2}
+ros: {arm_joints: [j1, j2, j3]}
+motion:
+  route: base_sweep
+  base_sweep:
+    paths:
+      - {ring: 0, joints: {j2: 1.0, j3: -0.5}, min_deg: -95, max_deg: 95, views: 7}
+      - {ring: 0, joints: {j2: -1.0, j3: 0.5}}
+""")
+    cfg = load_config(p)
+    paths = cfg.motion.base_sweep.paths
+    assert len(paths) == 2 and paths[1].views == 7 and paths[1].joints == {"j2": -1.0, "j3": 0.5}
+    p.write_text(p.read_text().replace("j3: 0.5}", "j3: 0.5, j7: 0}"))
+    with pytest.raises(ValueError, match=r"paths\[1\]"):
+        load_config(p)
+    p.write_text(p.read_text().replace("views: 7}", "views: 7, colour: red}"))
+    with pytest.raises(KeyError, match="colour"):
+        load_config(p)

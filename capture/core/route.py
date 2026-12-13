@@ -32,10 +32,23 @@ Solve = Callable[[np.ndarray, Mapping[str, float] | None], Joints | None]  # (T_
 
 @dataclass(frozen=True)
 class RouteStep:
-    view_index: int  # index in the ring-major list of planned views
+    view_index: int  # index in the ring-major list of planned views (-1 for a transit move)
     ring: int
-    T_world_cam: np.ndarray  # camera target actually used (with the roll that worked)
+    T_world_cam: np.ndarray | None  # camera target (with the roll that worked); None if planned in joint space
     joints: Joints
+    path: int = 0  # which sweep path the step belongs to
+    capture: bool = True  # False: a transit move (e.g. via the park pose), no image taken
+
+
+@dataclass(frozen=True)
+class SweepPath:
+    """One continuous sweep of the base joint with the other joints fixed."""
+
+    ring: int
+    template: Mapping[str, float]  # the other joints (radians); the sweep joint is ignored
+    min_rad: float
+    max_rad: float
+    views: int
 
 
 @dataclass(frozen=True)
@@ -43,6 +56,9 @@ class Route:
     steps: tuple[RouteStep, ...]
     unreachable: tuple[int, ...]  # view indices without a (collision-free) IK solution
     start: Joints
+
+    def capture_count(self) -> int:
+        return sum(1 for s in self.steps if s.capture)
 
     def joint_steps(self) -> list[float]:
         """Largest single-joint change (rad) of each move, starting from `start`."""
@@ -99,17 +115,77 @@ def plan_route(rings: Sequence[Sequence[np.ndarray]], solve: Solve, start: Mappi
     return Route(tuple(steps), tuple(unreachable), dict(start))
 
 
+def plan_sweep_paths(paths: Sequence[SweepPath], sweep_joint: str, start: Mapping[str, float],
+                     transit: Mapping[str, float] | None = None) -> Route:
+    """Sweeps of the base joint, one per path, in the given order.
+
+    Within a path only the sweep joint turns, so the arm rotates rigidly about
+    the base axis; with the plant centred on that axis the camera circles it
+    at a constant distance. Each path starts at the end of its range nearest
+    the base joint's current angle, so consecutive paths continue where the
+    previous one stopped instead of swinging back. If `transit` is given (the
+    park pose), the arm moves there between paths without taking images, so
+    switching to a different arm configuration (e.g. the mirrored one for the
+    other half of a ring) never swings the arm across the plant.
+    """
+    if not paths:
+        raise ValueError("need at least one sweep path")
+    if sweep_joint not in start:
+        raise KeyError(f"sweep joint {sweep_joint!r} is not among the start joints {sorted(start)}")
+    steps: list[RouteStep] = []
+    current: Joints = dict(start)
+    view_index = 0
+    for path_index, path in enumerate(paths):
+        if path.views < 1:
+            raise ValueError("every path needs at least one view")
+        if not path.min_rad < path.max_rad:
+            raise ValueError("a sweep path needs min < max")
+        if transit is not None and path_index > 0:
+            current = {**current, **transit}
+            steps.append(RouteStep(-1, path.ring, None, current, path_index, capture=False))
+        if path.views > 1:
+            angles = np.linspace(path.min_rad, path.max_rad, path.views)
+        else:
+            angles = np.array([(path.min_rad + path.max_rad) / 2])
+        if abs(current[sweep_joint] - path.max_rad) < abs(current[sweep_joint] - path.min_rad):
+            angles = angles[::-1]
+        base = {**current, **{k: float(v) for k, v in path.template.items() if k != sweep_joint}}
+        for angle in angles:
+            current = {**base, sweep_joint: float(angle)}
+            steps.append(RouteStep(view_index, path.ring, None, current, path_index))
+            view_index += 1
+    return Route(tuple(steps), (), dict(start))
+
+
+def plan_base_sweep(ring_templates: Sequence[Mapping[str, float]], sweep_joint: str,
+                    min_rad: float, max_rad: float, views_per_ring: Sequence[int],
+                    start: Mapping[str, float]) -> Route:
+    """One full-range sweep per ring (one path per ring, no transit). Each
+    ring starts where the previous one ended, so the direction alternates."""
+    if not ring_templates:
+        raise ValueError("need at least one ring template")
+    if len(views_per_ring) != len(ring_templates):
+        raise ValueError("views_per_ring needs one value per ring template")
+    if not min_rad < max_rad:
+        raise ValueError("the sweep range needs min < max")
+    paths = [SweepPath(i, t, min_rad, max_rad, n) for i, (t, n) in enumerate(zip(ring_templates, views_per_ring))]
+    return plan_sweep_paths(paths, sweep_joint, start)
+
+
 class RouteMover:
-    """Implements Mover for a planned route: moving to a camera target means
-    moving to the joint configuration planned for it, so the motion is exactly
-    the one that was checked before the scan started."""
+    """Implements Mover for a planned route: moving to a view means moving to
+    the joint configuration planned for it, so the motion is exactly the one
+    that was checked before the scan started. Views are RouteSteps (or, for
+    compatibility, their camera targets)."""
 
     def __init__(self, route: Route, joint_mover) -> None:
-        self._targets = [(s.T_world_cam, s.joints) for s in route.steps]
+        self._steps = route.steps
         self._mover = joint_mover
 
-    def move_camera_to(self, T_world_cam: np.ndarray) -> bool:
-        for target, joints in self._targets:
-            if np.array_equal(target, T_world_cam):
-                return self._mover.move_joints(joints)
+    def move_camera_to(self, view) -> bool:
+        if isinstance(view, RouteStep):
+            return self._mover.move_joints(view.joints)
+        for step in self._steps:
+            if step.T_world_cam is not None and np.array_equal(step.T_world_cam, view):
+                return self._mover.move_joints(step.joints)
         return False

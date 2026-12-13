@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from capture.core.ik import ik_seeds
-from capture.core.route import RouteMover, joint_distance, plan_route
+from capture.core.route import (RouteMover, RouteStep, SweepPath, joint_distance, plan_base_sweep,
+                                      plan_route, plan_sweep_paths)
 from capture.core.views import HemisphereSpec, hemisphere_rings
 
 CENTER = np.array([0.0, 0.0, -0.5])
@@ -105,3 +106,153 @@ def test_joint_distance_and_seeds():
     assert joint_distance({"a": 0.0, "b": 1.0}, {"a": 0.5, "b": -1.0}) == 2.0
     seeds = ik_seeds(["a"], 3, 1.0, np.random.default_rng(0), first={"a": 0.3})
     assert seeds[0] == {"a": 0.3} and len(seeds) == 3
+
+
+TEMPLATES = [{"j2": 1.0, "j3": -0.5}, {"j2": 1.2, "j3": -0.4}, {"j2": 1.4, "j3": -0.3}]
+
+
+def test_base_sweep_turns_only_the_base_joint_within_a_ring():
+    route = plan_base_sweep(TEMPLATES, "j1", -2.6, 2.6, [5, 5, 3], {"j1": -2.0, "j2": 0.0, "j3": 0.0})
+    assert len(route.steps) == 13 and not route.unreachable
+    for ring, template in enumerate(TEMPLATES):
+        steps = [s for s in route.steps if s.ring == ring]
+        assert all(s.joints["j2"] == template["j2"] and s.joints["j3"] == template["j3"] for s in steps)
+    first = [s.joints["j1"] for s in route.steps if s.ring == 0]
+    assert first == pytest.approx(np.linspace(-2.6, 2.6, 5))  # starts at the limit nearest j1 = -2.0
+
+
+def test_base_sweep_alternates_direction_and_never_swings_back():
+    route = plan_base_sweep(TEMPLATES, "j1", -2.6, 2.6, [5, 5, 3], {"j1": 2.5, "j2": 0.0, "j3": 0.0})
+    rings = [[s.joints["j1"] for s in route.steps if s.ring == r] for r in range(3)]
+    assert rings[0][0] == pytest.approx(2.6) and rings[0][-1] == pytest.approx(-2.6)
+    assert rings[1][0] == pytest.approx(-2.6) and rings[1][-1] == pytest.approx(2.6)
+    assert rings[2][0] == pytest.approx(2.6)
+    # the base joint never moves at a ring change
+    for a, b in zip(route.steps, route.steps[1:]):
+        if a.ring != b.ring:
+            assert a.joints["j1"] == b.joints["j1"]
+
+
+def test_base_sweep_ignores_sweep_joint_in_template_and_validates():
+    route = plan_base_sweep([{"j1": 9.9, "j2": 1.0}], "j1", -1.0, 1.0, [3], {"j1": 0.0, "j2": 0.0})
+    assert [s.joints["j1"] for s in route.steps] == pytest.approx([-1.0, 0.0, 1.0])
+    with pytest.raises(ValueError):
+        plan_base_sweep(TEMPLATES, "j1", -1, 1, [3, 3], {"j1": 0.0})
+    with pytest.raises(ValueError):
+        plan_base_sweep(TEMPLATES[:1], "j1", 1, -1, [3], {"j1": 0.0})
+
+
+def test_route_mover_accepts_route_steps():
+    moved = []
+
+    class JointMover:
+        def move_joints(self, joints):
+            moved.append(joints)
+            return True
+
+    route = plan_base_sweep(TEMPLATES[:1], "j1", -1.0, 1.0, [2], {"j1": 0.0, "j2": 0.0, "j3": 0.0})
+    assert RouteMover(route, JointMover()).move_camera_to(route.steps[1])
+    assert moved == [route.steps[1].joints]
+
+
+def test_aim_report_for_a_camera_looking_at_the_centre():
+    from capture.core.aim import aim_report
+    from capture.core.geometry import look_at
+    from capture.core.views import point_on_sphere
+
+    eye = point_on_sphere(CENTER, 0.22, 30.0, 42.0)
+    r = aim_report(look_at(eye, CENTER), CENTER)
+    assert r.azimuth_deg == pytest.approx(30.0)
+    assert r.elevation_deg == pytest.approx(42.0)
+    assert r.radius_m == pytest.approx(0.22)
+    assert r.off_target_deg == pytest.approx(0.0, abs=1e-6)
+    assert r.axis_miss_m == pytest.approx(0.0, abs=1e-9)
+    assert r.axis_height_m == pytest.approx(CENTER[2])
+
+
+def test_aim_report_detects_a_sideways_miss():
+    from capture.core.aim import aim_report
+    from capture.core.geometry import look_at
+
+    eye = np.array([0.2, 0.0, -0.3])
+    target = CENTER + np.array([0.0, 0.05, 0.0])  # aimed 5 cm beside the axis
+    r = aim_report(look_at(eye, target), CENTER)
+    assert r.axis_miss_m > 0.03
+    assert r.off_target_deg > 5
+
+
+A = {"j2": 1.0, "j3": -0.5}   # reaching to one side
+B = {"j2": -1.0, "j3": 0.5}   # mirrored: reaching to the other side
+PARK = {"j1": 0.0, "j2": 0.3, "j3": 0.3}
+
+
+def half_ring_paths():
+    r = np.radians(95)
+    return [SweepPath(0, A, -r, r, 7), SweepPath(0, B, -r, r, 7),
+            SweepPath(1, {"j2": 1.2, "j3": -0.4}, -r, r, 7), SweepPath(1, {"j2": -1.2, "j3": 0.4}, -r, r, 7)]
+
+
+def test_half_ring_paths_go_via_park_between_paths():
+    route = plan_sweep_paths(half_ring_paths(), "j1", {"j1": 0.0, "j2": 0.3, "j3": 0.3}, transit=PARK)
+    assert route.capture_count() == 28
+    transits = [i for i, s in enumerate(route.steps) if not s.capture]
+    assert transits == [7, 15, 23]  # one before every path but the first
+    for i in transits:
+        assert route.steps[i].joints == {**route.steps[i - 1].joints, **PARK}
+        assert route.steps[i].view_index == -1
+    # within a path only the base joint changes; templates are applied
+    for p in range(4):
+        steps = [s for s in route.steps if s.path == p and s.capture]
+        assert len({(s.joints["j2"], s.joints["j3"]) for s in steps}) == 1
+        assert max(abs(s.joints["j1"]) for s in steps) <= np.radians(95) + 1e-9
+
+
+def test_each_path_starts_at_the_end_nearest_the_base_joint():
+    route = plan_sweep_paths(half_ring_paths()[:2], "j1", {"j1": np.radians(90), "j2": 0.0, "j3": 0.0})
+    first = [s.joints["j1"] for s in route.steps if s.path == 0]
+    second = [s.joints["j1"] for s in route.steps if s.path == 1]
+    assert first[0] == pytest.approx(np.radians(95))   # start near +90
+    assert second[0] == pytest.approx(first[-1])       # no transit: continue from where path 0 ended
+
+
+def test_session_moves_through_transits_without_capturing():
+    from fakes import FakeClock, MemorySink
+    from capture.core.model import CapturedFrame
+    from capture.core.session import ScanSession
+
+    route = plan_sweep_paths(half_ring_paths()[:2], "j1", {"j1": 0.0, "j2": 0.0, "j3": 0.0}, transit=PARK)
+    clock, sink, moved = FakeClock(), MemorySink(), []
+
+    class JointMover:
+        def move_joints(self, joints):
+            moved.append(joints)
+            return True
+
+    class Capturer:
+        def capture(self):
+            return CapturedFrame(np.zeros((2, 2, 3), np.uint8), 0.0, np.eye(4))
+
+    summary = ScanSession(RouteMover(route, JointMover()), Capturer(), sink, clock,
+                          lambda *a: None).run(list(route.steps))
+    assert len(moved) == 15 and len(sink.frames) == 14
+    assert summary.planned == 14 and summary.captured == 14
+
+
+def test_failed_transit_stops_the_scan():
+    from fakes import FakeClock, MemorySink
+    from capture.core.session import ScanSession
+
+    route = plan_sweep_paths(half_ring_paths()[:2], "j1", {"j1": 0.0, "j2": 0.0, "j3": 0.0}, transit=PARK)
+
+    class JointMover:
+        def move_joints(self, joints):
+            return joints != {**route.steps[6].joints, **PARK}  # the transit fails
+
+    class Capturer:
+        def capture(self):
+            from capture.core.model import CapturedFrame
+            return CapturedFrame(np.zeros((2, 2, 3), np.uint8), 0.0, np.eye(4))
+
+    with pytest.raises(RuntimeError, match="transit"):
+        ScanSession(RouteMover(route, JointMover()), Capturer(), MemorySink(), FakeClock(),
+                    lambda *a: None).run(list(route.steps))

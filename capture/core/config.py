@@ -31,8 +31,9 @@ class RosSettings:
     tf_timeout_s: float = 0.5
     mover: str = "move_group"  # "move_group" (action to a running move_group) or "moveit_py"
     arm_joints: tuple[str, ...] = ()  # joints of planning_group; enables IK + joint goals (move_group mover)
-    ik_attempts: int = 10  # first from the current state, the rest from random seeds
+    ik_attempts: int = 10  # current/previous pose, then ik_fallback_seed, then random seeds
     ik_timeout_s: float = 0.05
+    ik_fallback_seed: Mapping[str, float] = field(default_factory=dict)  # empty = home pose (all joints 0)
 
     def __post_init__(self) -> None:
         if self.mover not in ("move_group", "moveit_py"):
@@ -40,15 +41,62 @@ class RosSettings:
 
 
 @dataclass(frozen=True)
-class MotionSettings:
-    roll_candidates_deg: tuple[float, ...] = (0.0, 90.0, -90.0, 180.0)
-    route: str = "sweep"  # "sweep": plan all joint configurations first (see core/route.py); "direct": IK per view
-    sweep_joint: str = ""  # joint the route sweeps around the plant; empty = first of ros.arm_joints
-    max_joint_step_rad: float = 1.2  # warn about planned moves where one joint turns more than this
+class SweepPathSettings:
+    """One continuous sweep of the base joint (an entry of motion.base_sweep.paths)."""
+
+    ring: int  # which ring the path belongs to (for the dataset metadata)
+    joints: Mapping[str, float]  # the other joints (radians); the base joint is ignored
+    min_deg: float = -95.0
+    max_deg: float = 95.0
+    views: int = 7
 
     def __post_init__(self) -> None:
-        if self.route not in ("sweep", "direct"):
-            raise ValueError(f"motion.route must be 'sweep' or 'direct', got {self.route!r}")
+        if not self.min_deg < self.max_deg:
+            raise ValueError("a sweep path needs min_deg < max_deg")
+        if self.views < 1:
+            raise ValueError("a sweep path needs at least one view")
+
+
+@dataclass(frozen=True)
+class BaseSweepSettings:
+    """Rings made by turning only the base joint (motion.route: base_sweep).
+    Each ring is one pose of the other joints, with the camera looking at the
+    plant; the plant must stand centred on the base joint's axis."""
+
+    # Either full-range rings (one joint template each) ...
+    rings: tuple[Mapping[str, float], ...] = ()  # one joint template per ring (radians; sweep joint ignored)
+    views_per_ring: tuple[int, ...] = ()  # one count per ring; empty = 12 each
+    min_deg: float = -150.0  # sweep range of the base joint (JetCobot joints: -153..+153)
+    max_deg: float = 150.0
+    # ... or explicit paths, e.g. two half-rings per ring in mirrored arm configurations.
+    paths: tuple[SweepPathSettings, ...] = ()
+    transit_via_park: bool = True  # move to the park pose between paths (needs park.enabled)
+
+    def __post_init__(self) -> None:
+        if self.rings and self.paths:
+            raise ValueError("motion.base_sweep: use either rings or paths, not both")
+        if self.views_per_ring and len(self.views_per_ring) != len(self.rings):
+            raise ValueError("motion.base_sweep.views_per_ring needs one value per ring")
+        if not self.min_deg < self.max_deg:
+            raise ValueError("motion.base_sweep needs min_deg < max_deg")
+
+    def counts(self) -> tuple[int, ...]:
+        return self.views_per_ring or (12,) * len(self.rings)
+
+
+@dataclass(frozen=True)
+class MotionSettings:
+    roll_candidates_deg: tuple[float, ...] = (0.0, 90.0, -90.0, 180.0)
+    route: str = "sweep"  # "sweep": IK-planned route; "base_sweep": turn only the base joint; "direct": IK per view
+    sweep_joint: str = ""  # joint the route sweeps around the plant; empty = first of ros.arm_joints
+    max_joint_step_rad: float = 1.2  # warn about planned moves where one joint turns more than this
+    base_sweep: BaseSweepSettings = field(default_factory=BaseSweepSettings)
+
+    def __post_init__(self) -> None:
+        if self.route not in ("sweep", "base_sweep", "direct"):
+            raise ValueError(f"motion.route must be 'sweep', 'base_sweep' or 'direct', got {self.route!r}")
+        if self.route == "base_sweep" and not (self.base_sweep.rings or self.base_sweep.paths):
+            raise ValueError("motion.route: base_sweep needs motion.base_sweep.rings or .paths")
 
 
 @dataclass(frozen=True)
@@ -95,6 +143,14 @@ class ScanConfig:
     def __post_init__(self) -> None:
         if self.motion.sweep_joint and self.ros.arm_joints and self.motion.sweep_joint not in self.ros.arm_joints:
             raise ValueError(f"motion.sweep_joint {self.motion.sweep_joint!r} is not in ros.arm_joints")
+        if self.motion.route == "base_sweep" and self.ros.arm_joints:
+            b = self.motion.base_sweep
+            templates = [(f"rings[{i}]", r) for i, r in enumerate(b.rings)]
+            templates += [(f"paths[{i}].joints", p.joints) for i, p in enumerate(b.paths)]
+            for where, joints in templates:
+                unknown = set(joints) - set(self.ros.arm_joints)
+                if unknown:
+                    raise ValueError(f"motion.base_sweep.{where} has joint(s) not in ros.arm_joints: {sorted(unknown)}")
         if self.park.enabled and self.ros.arm_joints:
             unknown = set(self.park.joints) - set(self.ros.arm_joints)
             if unknown:
@@ -117,6 +173,11 @@ def build_dataclass(cls: type, data: Mapping[str, Any], path: str = ""):
 def _convert(hint: Any, value: Any, path: str) -> Any:
     if dataclasses.is_dataclass(hint):
         return build_dataclass(hint, value, path)
+    args = typing.get_args(hint)
+    if typing.get_origin(hint) is tuple and len(args) == 2 and args[1] is Ellipsis and dataclasses.is_dataclass(args[0]):
+        if not isinstance(value, (list, tuple)):
+            raise TypeError(f"{path}: expected a list")
+        return tuple(build_dataclass(args[0], v, f"{path}[{i}]") for i, v in enumerate(value))
     if isinstance(value, list):  # YAML/JSON lists → tuples (the dataclasses are frozen)
         return tuple(value)
     return value

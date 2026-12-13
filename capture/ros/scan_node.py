@@ -18,6 +18,7 @@ import rclpy
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
+from ..core.aim import aim_report
 from ..core.capture import FrameCapturer
 from ..core.config import ScanConfig, load_config, scan_dir_name, scan_metadata, sweep_joint
 from ..core.dataset_writer import DatasetWriter
@@ -25,7 +26,7 @@ from ..core.image_io import Cv2ImageWriter
 from ..core.geometry import camera_target_to_ee_target, make_transform
 from ..core.motion import RollSearchMover, roll_about_optical_axis
 from ..core.parking import JointParker, parse_joint_assignments
-from ..core.route import Route, RouteMover, plan_route
+from ..core.route import Route, RouteMover, SweepPath, plan_base_sweep, plan_route, plan_sweep_paths
 from ..core.session import ScanSession
 from ..core.views import hemisphere_rings, hemisphere_views, shell_poses
 from .clock import RosClock
@@ -50,6 +51,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--goto-joints", metavar="NAME=RAD,...",
                    help="move the arm to these joint positions and exit (to try out a park pose)")
     p.add_argument("--park", action="store_true", help="move the arm to the configured park pose and exit")
+    p.add_argument("--aim", action="store_true",
+                   help="show how the camera is aimed at views.center right now (for setting up base_sweep rings)")
     p.add_argument("--plan-route", action="store_true",
                    help="plan the scan route with the plant obstacle and print it (the arm does not move)")
     return p.parse_args(argv)
@@ -81,8 +84,9 @@ def build_ik(node: Node, cfg: ScanConfig, attempts: int | None = None):
         return None
     from .ik_client import IkClient
 
+    fallback = dict(r.ik_fallback_seed) or {j: 0.0 for j in r.arm_joints}
     ik = IkClient(node, r.planning_group, r.ee_link, r.base_frame, tuple(r.arm_joints),
-                  attempts=attempts or r.ik_attempts, timeout_s=r.ik_timeout_s)
+                  attempts=attempts or r.ik_attempts, timeout_s=r.ik_timeout_s, fallback_seed=fallback)
     if not ik.wait_for_service(STARTUP_TIMEOUT_S):
         raise RuntimeError("no /compute_ik service: is move_group running?")
     return ik
@@ -125,6 +129,10 @@ def _reach_tester(node: Node, cfg: ScanConfig, attempts: int | None = None):
     print(f"sanity check, current camera pose: {'OK' if sanity else 'FAILED'}")
     if not sanity:
         print("  -> IK cannot even reach the pose the arm is in now: check arm_joints, ee_link, base_frame")
+        errors = sorted(set(ik.last_errors))
+        print(f"  -> MoveIt's answer per attempt: {', '.join(errors) if errors else 'none'}")
+        x, y, z = T_now[:3, 3]
+        print(f"  -> current camera position in {cfg.ros.base_frame}: ({x:+.3f}, {y:+.3f}, {z:+.3f}) m")
     return reachable, T_now
 
 
@@ -269,16 +277,42 @@ def plan_scan_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: di
     return plan_route(hemisphere_rings(cfg.views), solve, start, cfg.motion.roll_candidates_deg, sweep_joint(cfg))
 
 
+def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: dict[str, float]) -> Route:
+    """The route for motion.route: an IK-planned sweep, or base-joint-only rings."""
+    if cfg.motion.route == "base_sweep":
+        b = cfg.motion.base_sweep
+        if b.paths:
+            paths = [SweepPath(p.ring, p.joints, np.radians(p.min_deg), np.radians(p.max_deg), p.views)
+                     for p in b.paths]
+            transit = None
+            if b.transit_via_park:
+                if not cfg.park.enabled:
+                    raise RuntimeError("motion.base_sweep.transit_via_park needs park.enabled and park.joints")
+                transit = dict(cfg.park.joints)
+            return plan_sweep_paths(paths, sweep_joint(cfg), start, transit)
+        return plan_base_sweep(b.rings, sweep_joint(cfg), np.radians(b.min_deg), np.radians(b.max_deg),
+                               b.counts(), start)
+    return plan_scan_route(node, cfg, T_ee_cam, start)
+
+
 def print_route(route: Route, cfg: ScanConfig) -> None:
     sj = sweep_joint(cfg)
     limit = cfg.motion.max_joint_step_rad
-    print(f"\n{'step':>4} {'view':>4} {'ring':>4}  {'camera position (m)':^26}  {sj + ' [deg]':>14}  largest joint move")
+    print(f"\n{'step':>4} {'view':>4} {'ring':>4} {'path':>4}  {'camera position (m)':^26}  "
+          f"{sj + ' [deg]':>14}  largest joint move")
     for i, (step, move) in enumerate(zip(route.steps, route.joint_steps())):
-        x, y, z = step.T_world_cam[:3, 3]
-        flag = "  <-- large move" if move > limit else ""
-        print(f"{i:4d} {step.view_index:4d} {step.ring:4d}  ({x:+.3f}, {y:+.3f}, {z:+.3f})  "
+        if not step.capture:
+            position = "(transit via park)"
+        elif step.T_world_cam is not None:
+            x, y, z = step.T_world_cam[:3, 3]
+            position = f"({x:+.3f}, {y:+.3f}, {z:+.3f})"
+        else:
+            position = "(joint-space step)"
+        view = f"{step.view_index:4d}" if step.capture else "   -"
+        flag = "  <-- large move" if move > limit and step.capture else ""
+        print(f"{i:4d} {view} {step.ring:4d} {step.path:4d}  {position:^26}  "
               f"{np.degrees(step.joints[sj]):14.1f}  {np.degrees(move):6.1f} deg{flag}")
-    print(f"\n{len(route.steps)} views in the route", end="")
+    print(f"\n{route.capture_count()} views in the route", end="")
     print(f"; unreachable (no collision-free IK): {list(route.unreachable)}" if route.unreachable else "")
 
 
@@ -293,6 +327,29 @@ def with_obstacle(obstacle, fn):
             obstacle.remove()
 
 
+def show_aim(node: Node, cfg: ScanConfig) -> None:
+    """--aim: the current camera pose relative to the plant centre, plus the
+    joint values to paste as a base_sweep ring template."""
+    clock = RosClock(node)
+    poses = TfPoseSource(node, cfg.ros.base_frame, cfg.ros.camera_frame, cfg.ros.tf_timeout_s)
+    T = wait_for(lambda: poses.static_transform(cfg.ros.base_frame, cfg.ros.camera_frame),
+                 f"tf {cfg.ros.base_frame} <- {cfg.ros.camera_frame}", STARTUP_TIMEOUT_S, clock)
+    r = aim_report(T, cfg.views.center)
+    print(f"camera relative to the plant centre {tuple(cfg.views.center)}:")
+    print(f"  direction (azimuth){r.azimuth_deg:6.1f} deg   (0 = +x of {cfg.ros.base_frame})")
+    print(f"  elevation          {r.elevation_deg:6.1f} deg")
+    print(f"  distance           {r.radius_m:6.3f} m")
+    print(f"  off target         {r.off_target_deg:6.1f} deg   (0 = looking straight at the centre)")
+    print(f"  line of sight misses the rotation axis by {r.axis_miss_m * 1000:.0f} mm, "
+          f"closest at z = {r.axis_height_m:+.3f} m")
+    if r.axis_miss_m > 0.02:
+        print("  -> for a base sweep, adjust the wrist so the line of sight crosses the axis (miss < ~20 mm)")
+    if cfg.ros.arm_joints:
+        current = current_arm_joints(cfg, RosJointSource(node, cfg.ros.joint_states_topic), clock)
+        others = {k: round(v, 4) for k, v in current.items() if k != sweep_joint(cfg)}
+        print(f"\nas a base_sweep ring template:\n      - {others}")
+
+
 def plan_route_only(node: Node, cfg: ScanConfig) -> None:
     """--plan-route: the route the scan would take, without moving the arm.
     It starts from the park pose if one is configured, otherwise from the
@@ -305,7 +362,7 @@ def plan_route_only(node: Node, cfg: ScanConfig) -> None:
     if cfg.park.enabled:
         start.update(cfg.park.joints)
     obstacle = build_obstacle(node, cfg, poses, clock)
-    route = with_obstacle(obstacle, lambda: plan_scan_route(node, cfg, T_ee_cam, start))
+    route = with_obstacle(obstacle, lambda: plan_configured_route(node, cfg, T_ee_cam, start))
     print_route(route, cfg)
 
 
@@ -322,9 +379,9 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
                                     f"hand–eye tf {cfg.ros.ee_link} <- {cfg.ros.camera_frame}",
                                     STARTUP_TIMEOUT_S, clock)
     robot_mover = build_mover(node, cfg, T_ee_cam)
-    sweep = cfg.motion.route == "sweep"
-    if (sweep or cfg.park.enabled) and not hasattr(robot_mover, "move_joints"):
-        raise RuntimeError("the sweep route and parking need ros.mover: move_group")
+    planned = cfg.motion.route in ("sweep", "base_sweep")
+    if (planned or cfg.park.enabled) and not hasattr(robot_mover, "move_joints"):
+        raise RuntimeError("planned routes and parking need ros.mover: move_group")
 
     parker, before_views = None, None
     if cfg.park.enabled:
@@ -338,12 +395,12 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
 
     def scan() -> Path:
         route = None
-        if sweep:
-            route = plan_scan_route(node, cfg, T_ee_cam, current_arm_joints(cfg, joints, clock))
+        if planned:
+            route = plan_configured_route(node, cfg, T_ee_cam, current_arm_joints(cfg, joints, clock))
             print_route(route, cfg)
             if not route.steps:
                 raise RuntimeError("no reachable views: nothing to scan")
-            views, mover = [s.T_world_cam for s in route.steps], RouteMover(route, robot_mover)
+            views, mover = list(route.steps), RouteMover(route, robot_mover)
         else:
             views, mover = hemisphere_views(cfg.views), RollSearchMover(robot_mover, cfg.motion.roll_candidates_deg)
 
@@ -351,7 +408,8 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
         out_dir = Path(cfg.output_root) / scan_dir_name(cfg.plant_id, created)
         writer = DatasetWriter(out_dir, intrinsics, Cv2ImageWriter(), metadata=scan_metadata(cfg, created))
         if route is not None:  # failure indices in the summary refer to "order" here
-            writer.add_metadata("route", [{"order": i, "view_index": s.view_index, "ring": s.ring}
+            writer.add_metadata("route", [{"order": i, "view_index": s.view_index, "ring": s.ring,
+                                           "path": s.path, "capture": s.capture}
                                           for i, s in enumerate(route.steps)])
             writer.add_metadata("unreachable_views", list(route.unreachable))
 
@@ -399,6 +457,8 @@ def main(argv: list[str] | None = None) -> None:
             print_joints(node, cfg)
         elif args.goto_joints:
             goto_joints(node, cfg, parse_joint_assignments(args.goto_joints))
+        elif args.aim:
+            show_aim(node, cfg)
         elif args.plan_route:
             plan_route_only(node, cfg)
         elif args.park:

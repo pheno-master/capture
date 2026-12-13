@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 from typing import Callable, Protocol, Sequence
 
-import numpy as np
-
 from .interfaces import Clock, FrameSink, Mover
 from .model import CaptureFailure, CaptureOutcome, ScanSummary, ViewFailure
 
@@ -47,15 +45,16 @@ class ScanSession:
         self._parker = parker
         self._before_views = before_views
 
-    def run(self, views: Sequence[np.ndarray]) -> ScanSummary:
-        """Park, call before_views (e.g. "place the plant"), scan every view,
+    def run(self, views: Sequence) -> ScanSummary:
+        """Views are whatever the mover accepts: camera poses (T_world_cam) or
+        planned route steps. Park, call before_views (e.g. "place the plant"), scan every view,
         and park again, also if the scan fails or is interrupted. Parking and
         waiting are not counted in the summary's times."""
         if self._parker is not None and not self._parker.park():
             raise RuntimeError("could not move to the park pose; scan not started")
         if self._before_views is not None:
             self._before_views()
-        summary = ScanSummary(planned=len(views))
+        summary = ScanSummary(planned=sum(1 for v in views if _captures(v)))
         try:
             start = self._clock.now()
             for index, T_world_cam in enumerate(views):
@@ -67,9 +66,14 @@ class ScanSession:
                 log.warning("could not move back to the park pose")
         return summary
 
-    def _scan_view(self, index: int, T_world_cam: np.ndarray, summary: ScanSummary) -> str:
+    def _scan_view(self, index: int, T_world_cam, summary: ScanSummary) -> str:
         reached, motion_s = self._timed(lambda: self._mover.move_camera_to(T_world_cam))
         summary.motion_time_s += motion_s
+        if not _captures(T_world_cam):  # transit move: no image; never continue without it
+            if not reached:
+                raise RuntimeError(f"transit move {index} failed: scan stopped so the arm does not "
+                                   "switch configuration across the plant")
+            return "transit"
         if not reached:
             return self._fail(index, "unreachable or motion failed", summary)
 
@@ -92,6 +96,11 @@ class ScanSession:
         t0 = self._clock.now()
         result = fn()
         return result, self._clock.now() - t0
+
+
+def _captures(view) -> bool:
+    """Route steps can be transit moves (capture=False); plain poses always capture."""
+    return getattr(view, "capture", True)
 
 
 def _log_progress(index: int, total: int, status: str) -> None:
