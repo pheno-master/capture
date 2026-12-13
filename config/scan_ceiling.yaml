@@ -72,14 +72,14 @@ motion:
         joints: {2_Joint: -0.9705, 3_Joint: -0.0147, 4_Joint: 0.3348, 5_Joint: 3.0192, 6_Joint: 0.9188}
         after:                      # crossing back B -> A, then the scan ends at the park pose
           - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant
-          - {4_Joint: -0.328, 5_Joint: 0.23, 6_Joint: 0.77}  # wrist back to the park orientation
+          - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist back to the park orientation
           - {2_Joint: 1.50, 3_Joint: -1.05}               # retract on side A
 
-obstacle:                           # the plant in MoveIt: every move, waypoints included, goes around it
-  enabled: true
-  center: [0.0, 0.0, -0.575]       # cylinder centre in scan_world: here the top is at -0.40
-  radius: 0.18
-  height: 0.35
+obstacle:                           # the plant's core in MoveIt: every move, waypoints included, goes around it
+  enabled: true                     # kept smaller than the leaf spread: brushing the outer leaves is fine
+  center: [0.0, 0.0, -0.585]        # cylinder centre in scan_world: the top is at -0.42
+  radius: 0.12
+  height: 0.33
   planning_frame: base_link        # robot model link the obstacle is stored relative to
 
 park:

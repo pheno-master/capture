@@ -21,7 +21,7 @@ from typing import Callable, Mapping, Sequence
 
 import numpy as np
 
-from .aim import AimReport, AimTarget, aim_report, auto_aim
+from .aim import AimReport, AimTarget, AutoAimResult, aim_report, auto_aim, global_aim
 from .config import SweepPathSettings
 from .route import SweepPath
 
@@ -69,11 +69,31 @@ def sweep_range_for_azimuths(fk: Fk, template: Mapping[str, float], sweep_joint:
     return float(np.radians(centre - half)), float(np.radians(centre + half))
 
 
+def aim_shortfall(r: AimReport, elevation_deg: float | None, distance_m: float | None) -> str | None:
+    """Why an aimed pose is not good enough, or None if it is."""
+    position_error = max(abs(r.elevation_deg - elevation_deg) if elevation_deg is not None else 0.0,
+                         100 * abs(r.radius_m - distance_m) if distance_m is not None else 0.0)
+    if r.off_target_deg > MAX_OFF_TARGET_DEG or r.axis_miss_m > MAX_AXIS_MISS_M or position_error > MAX_POSITION_ERROR:
+        return (f"elevation {r.elevation_deg:.1f} deg, distance {r.radius_m:.3f} m, {r.off_target_deg:.1f} deg "
+                f"off target, axis miss {1000 * r.axis_miss_m:.0f} mm")
+    return None
+
+
+def _nearest(results: Sequence[AutoAimResult], template: Mapping[str, float], vary: Sequence[str]) -> AutoAimResult:
+    return min(results, key=lambda r: max(abs(r.joints[j] - template[j]) for j in vary))
+
+
 def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sweep_joint: str,
-                       bounds: Mapping[str, tuple[float, float]]) -> ResolvedPath:
+                       bounds: Mapping[str, tuple[float, float]], global_samples: int = 2000,
+                       log: Callable[[str], None] = lambda _msg: None, progress=None) -> ResolvedPath:
     """The SweepPath for one config entry, with `aim` and `azimuth_deg` applied.
-    Raises ValueError if the aim cannot be met or the range exceeds the base
-    joint's limits."""
+
+    The aim is first searched near the template (same arm configuration). If
+    that falls short, e.g. because a joint reaches its limit, the whole joint
+    range is searched (`global_samples` random poses; 0 = never) and of the
+    poses that are good enough the one closest to the template is taken; it
+    may bend the arm differently. Raises ValueError if no pose is good enough
+    or the base joint's range exceeds its limits."""
     template = {sweep_joint: 0.0, **{k: float(v) for k, v in p.joints.items() if k != sweep_joint}}
     T = fk(template)
     if T is None:
@@ -85,17 +105,21 @@ def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sw
         vary = [j for j in p.joints if j != sweep_joint]
         result = auto_aim(fk, template, vary, center, bounds, target=target, flips=False,
                           evals_per_start=120 * len(vary))
-        if result is None:
-            raise ValueError(f"ring {p.ring}: no pose within the joint limits could be evaluated")
-        r = result.report
-        position_error = max(abs(r.elevation_deg - p.aim.elevation_deg) if p.aim.elevation_deg is not None else 0,
-                             100 * abs(r.radius_m - p.aim.distance_m) if p.aim.distance_m is not None else 0)
-        if r.off_target_deg > MAX_OFF_TARGET_DEG or r.axis_miss_m > MAX_AXIS_MISS_M or position_error > MAX_POSITION_ERROR:
-            raise ValueError(f"ring {p.ring}: the best pose near the template reaches elevation "
-                             f"{r.elevation_deg:.1f} deg, distance {r.radius_m:.3f} m, {r.off_target_deg:.1f} deg "
-                             f"off target, axis miss {1000 * r.axis_miss_m:.0f} mm; lower the elevation or "
-                             f"start from another template")
-        template, report = {**result.joints, sweep_joint: 0.0}, r
+        short = "no pose could be evaluated" if result is None else \
+            aim_shortfall(result.report, p.aim.elevation_deg, p.aim.distance_m)
+        if short and global_samples > 0:
+            log(f"ring {p.ring}: near the template the best is {short}; searching the whole joint range ...")
+            found = global_aim(fk, template, vary, center, bounds, target=target, samples=global_samples,
+                               progress=progress)
+            good = [r for r in found if aim_shortfall(r.report, p.aim.elevation_deg, p.aim.distance_m) is None]
+            if good:
+                result, short = _nearest(good, template, vary), None
+            elif found:
+                short = aim_shortfall(found[0].report, p.aim.elevation_deg, p.aim.distance_m)
+        if short:
+            raise ValueError(f"ring {p.ring}: the best pose reaches {short}; lower the elevation or change the "
+                             f"distance for this ring")
+        template, report = {**result.joints, sweep_joint: 0.0}, result.report
     if p.azimuth_deg:
         lo, hi = sweep_range_for_azimuths(fk, template, sweep_joint, center, *p.azimuth_deg)
     else:

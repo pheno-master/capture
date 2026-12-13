@@ -69,7 +69,8 @@ def test_resolve_without_aim_keeps_the_template_and_raw_range():
 def test_resolve_rejects_unreachable_aims_and_ranges():
     tight = {**BOUNDS, "e": (0.0, np.radians(40))}
     with pytest.raises(ValueError, match="elevation"):
-        resolve_sweep_path(SweepPathSettings(2, A0, aim=PathAimSettings(50, 0.22)), _ring_fk(), CENTER, "b", tight)
+        resolve_sweep_path(SweepPathSettings(2, A0, aim=PathAimSettings(50, 0.22)), _ring_fk(), CENTER, "b", tight,
+                           global_samples=300)
     narrow = {**BOUNDS, "b": (-1.5, 1.5)}
     with pytest.raises(ValueError, match="limits"):
         resolve_sweep_path(SweepPathSettings(0, A0, azimuth_deg=(85, 275)), _ring_fk(), CENTER, "b", narrow)
@@ -86,3 +87,27 @@ def test_waypoints_are_visited_without_images_and_change_only_their_joints():
     assert route.steps[4].joints == {"j1": 0.5, "j2": -1.0, "j3": 0.0}
     assert route.steps[-1].joints == {"j1": -0.5, "j2": -1.0, "j3": -1.5}
     assert route.capture_count() == 4
+
+
+def _folded_fk():
+    """Fake arm whose elevation depends on joint q with a local maximum of 44
+    deg near q = 0.785; 50 deg is only reachable with q bent the other way
+    (q < -1.1), like an elbow that has to fold differently."""
+    ring = _ring_fk()
+
+    def fk(j):
+        e = np.radians(37 + 7 * np.sin(2 * j["q"]) + 30 * max(0.0, -0.8 - j["q"]))
+        return ring({"b": j["b"], "e": e, "r": j["r"], "w": j["w"]})
+    return fk
+
+
+def test_resolve_searches_the_whole_range_when_the_nearby_search_falls_short():
+    bounds = {"b": (-2.65, 2.65), "q": (-1.55, 1.55), "r": (0.1, 0.4), "w": (-1.0, 1.0)}
+    p = SweepPathSettings(2, {"q": 0.3, "r": 0.228, "w": 0.0}, aim=PathAimSettings(50, 0.22))
+    messages = []
+    resolved = resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=600, log=messages.append)
+    assert messages and "whole joint range" in messages[0]
+    assert resolved.report.elevation_deg == pytest.approx(50, abs=3)
+    assert resolved.path.template["q"] < -1.0
+    with pytest.raises(ValueError, match="44"):  # without the whole-range search it stops at the local maximum
+        resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=0)

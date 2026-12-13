@@ -322,7 +322,9 @@ def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, sta
                 bounds = joint_search_bounds(node, cfg, list(cfg.ros.arm_joints))
                 resolved = []
                 for i, p in enumerate(b.paths):
-                    resolved.append(resolve_sweep_path(p, fk, cfg.views.center, sweep_joint(cfg), bounds))
+                    resolved.append(resolve_sweep_path(
+                        p, fk, cfg.views.center, sweep_joint(cfg), bounds, log=lambda m: print(m, flush=True),
+                        progress=lambda done, total: print(f"  {done}/{total} samples", flush=True)))
                     print_resolved_path(i, resolved[-1], cfg)
                 paths = [r.path for r in resolved]
             else:
