@@ -18,7 +18,7 @@ import rclpy
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
-from ..core.aim import AimTarget, aim_report, auto_aim
+from ..core.aim import AimTarget, aim_report, auto_aim, global_aim
 from ..core.capture import FrameCapturer
 from ..core.config import ScanConfig, load_config, scan_dir_name, scan_metadata, sweep_joint
 from ..core.dataset_writer import DatasetWriter
@@ -62,7 +62,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--vary", metavar="JOINT,...",
                    help="with --auto-aim: joints to adjust (default: the last three, or all but the base "
                         "joint with --target)")
-    p.add_argument("--apply", action="store_true", help="with --auto-aim: move the arm to the result")
+    p.add_argument("--apply", action="store_true", help="with --auto-aim: move the arm to the (best) result")
+    p.add_argument("--global", dest="global_search", action="store_true",
+                   help="with --auto-aim: search the whole joint range instead of refining near the start pose")
+    p.add_argument("--samples", type=int, default=3000, help="with --auto-aim --global: random samples to try")
     p.add_argument("--plan-route", action="store_true",
                    help="plan the scan route with the plant obstacle and print it (the arm does not move)")
     return p.parse_args(argv)
@@ -377,8 +380,17 @@ def parse_target(text: str | None) -> AimTarget | None:
     return AimTarget(values.get("azimuth"), values.get("elevation"), values.get("distance"))
 
 
+def print_aim_result(cfg: ScanConfig, result, center) -> None:
+    print_aim(result.report, center)
+    others = {k: round(v, 4) for k, v in result.joints.items() if k != sweep_joint(cfg)}
+    goto = ",".join(f"{k}={v:.4f}" for k, v in result.joints.items())
+    print(f"  --goto-joints \"{goto}\"")
+    print(f"  joints: {others}")
+
+
 def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | None, apply: bool,
-                 target: AimTarget | None = None, vary: list[str] | None = None) -> None:
+                 target: AimTarget | None = None, vary: list[str] | None = None,
+                 global_search: bool = False, samples: int = 3000) -> None:
     """--auto-aim: joints that aim the camera at views.center (optionally from
     a target position), via forward kinematics only."""
     from .fk_client import FkClient
@@ -419,6 +431,28 @@ def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | No
         wanted = [f"{k} {v:g}" for k, v in (("direction", target.azimuth_deg), ("elevation", target.elevation_deg),
                                               ("distance", target.distance_m)) if v is not None]
         print(f"target: {', '.join(wanted)}")
+    if global_search:
+        print(f"global search over {', '.join(vary)} (|joint| <= {cfg.ros.joint_limit_rad:.2f} rad), "
+              f"{samples} samples; this can take a few minutes ...", flush=True)
+        t0 = clock.now()
+        results = global_aim(fk, start, vary, center, cfg.ros.joint_limit_rad, target=target, samples=samples,
+                             progress=lambda done, total: print(f"  {done}/{total} samples", flush=True))
+        print(f"done in {clock.now() - t0:.0f} s")
+        if not results:
+            print("no configuration within the joint limits could be evaluated")
+            return
+        for rank, r in enumerate(results[:3], start=1):
+            print(f"\nsolution {rank}:")
+            print_aim_result(cfg, r, center)
+        result = results[0]
+        if result.report.axis_miss_m > 0.02 or result.report.off_target_deg > 5:
+            print("\n  -> even the best pose in the whole joint range does not aim at the plant from there:"
+                  "\n     with this camera mount that view is out of reach (see the camera re-mount option)")
+        if apply:
+            print("\nmoving to solution 1 ...")
+            goto_joints(node, cfg, result.joints)
+        return
+
     print(f"searching {', '.join(vary)} (|joint| <= {cfg.ros.joint_limit_rad:.2f} rad); "
           f"this can take a minute ...", flush=True)
     result = auto_aim(fk, start, vary, center, cfg.ros.joint_limit_rad, target=target)
@@ -547,7 +581,8 @@ def main(argv: list[str] | None = None) -> None:
             goto_joints(node, cfg, parse_joint_assignments(args.goto_joints))
         elif args.auto_aim:
             run_auto_aim(node, cfg, parse_joint_assignments(args.from_joints) if args.from_joints else None, args.apply,
-                         parse_target(args.target), args.vary.split(",") if args.vary else None)
+                         parse_target(args.target), args.vary.split(",") if args.vary else None,
+                         args.global_search, args.samples)
         elif args.aim:
             show_aim(node, cfg)
         elif args.plan_route:

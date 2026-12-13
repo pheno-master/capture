@@ -320,3 +320,30 @@ def test_auto_aim_with_a_target_position():
     r = result.report
     assert r.off_target_deg < 1.0
     assert abs(r.azimuth_deg - -22.0) < 1.0 and abs(r.elevation_deg - 37.0) < 1.0
+
+
+def test_global_aim_finds_a_far_away_solution():
+    from capture.core.aim import AimTarget, global_aim
+    from capture.core.views import point_on_sphere
+
+    wrist = _wrist_fk([0, 0, 0])
+
+    def fk(j):
+        T = wrist(j).copy()
+        T[:3, 3] = point_on_sphere(CENTER, 0.23, np.degrees(j["a"]), np.degrees(j["e"]))
+        return T
+
+    # start pointing far away from the target, on the wrong side
+    start = {"a": 2.4, "e": 0.2, "w4": -2.0, "w5": 2.0, "w6": -1.5}
+    target = AimTarget(azimuth_deg=-22.0, elevation_deg=37.0, distance_m=0.23)
+    results = global_aim(fk, start, ["a", "e", "w4", "w5", "w6"], CENTER, limit_rad=2.65,
+                         target=target, samples=1500, refine=6, rng=np.random.default_rng(1))
+    best = results[0].report
+    assert best.off_target_deg < 1.0
+    assert abs(best.azimuth_deg - -22.0) < 1.0 and abs(best.elevation_deg - 37.0) < 1.0
+    for r in results:  # every solution stays within the joint limits
+        assert all(abs(r.joints[j]) <= 2.65 for j in ("a", "e", "w4", "w5", "w6"))
+    # solutions are distinct
+    for i, r in enumerate(results):
+        for s in results[i + 1:]:
+            assert max(abs(r.joints[j] - s.joints[j]) for j in ("a", "e", "w4", "w5", "w6")) > 0.5

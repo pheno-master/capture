@@ -174,3 +174,68 @@ def auto_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequen
     joints = joints_of(best[0])
     T = fk(joints)
     return AutoAimResult(joints, aim_report(T, center), float(np.sum(np.abs(best[0] - x_start))))
+
+
+def global_aim(fk, start: Mapping[str, float], vary: Sequence[str], center: Sequence[float],
+               limit_rad: float, target: AimTarget | None = None, samples: int = 3000,
+               refine: int = 8, rng: np.random.Generator | None = None,
+               progress=None) -> list[AutoAimResult]:
+    """Search the whole joint range for poses that aim the camera at `center`.
+
+    Unlike auto_aim, which refines from the start pose and from half turns of
+    the wrist, this samples `samples` random configurations of the `vary`
+    joints uniformly within +-limit_rad, then refines the `refine` most
+    promising ones with Nelder-Mead. It finds solutions in other arm
+    configurations (elbow bent the other way, wrist flipped, ...) that a local
+    search started near the given pose cannot reach.
+
+    Returns the distinct solutions found (joints differing by more than about
+    0.5 rad), best first; empty if nothing could be evaluated.
+    `progress(done, total)` is called now and then during sampling.
+    """
+    rng = rng or np.random.default_rng(0)
+    start = dict(start)
+    n = len(vary)
+
+    def joints_of(x: np.ndarray) -> dict[str, float]:
+        return {**start, **{j: float(v) for j, v in zip(vary, x)}}
+
+    def cost(x: np.ndarray) -> float:
+        if np.any(np.abs(x) > limit_rad):
+            return 1e6 + float(np.sum(np.abs(x)))
+        T = fk(joints_of(x))
+        return 1e6 if T is None else aim_cost(aim_report(T, center), target)
+
+    scored = []
+    for i in range(samples):
+        x = rng.uniform(-limit_rad, limit_rad, n)
+        scored.append((cost(x), x))
+        if progress is not None and (i + 1) % 250 == 0:
+            progress(i + 1, samples)
+    scored.sort(key=lambda item: item[0])
+
+    # refine the best samples that are not near each other
+    seeds: list[np.ndarray] = []
+    for value, x in scored:
+        if value >= 1e6 or len(seeds) >= refine:
+            break
+        if all(np.max(np.abs(x - s)) > 0.5 for s in seeds):
+            seeds.append(x)
+
+    refined = []
+    for x0 in seeds:
+        x, value = _nelder_mead(cost, x0, step=0.15, max_evals=60 * n)
+        if value < 1e6:
+            refined.append((value, x))
+    refined.sort(key=lambda item: item[0])
+
+    results: list[AutoAimResult] = []
+    x_start = np.array([start[j] for j in vary])
+    for value, x in refined:
+        if any(np.max(np.abs(x - np.array([r.joints[j] for j in vary]))) <= 0.5 for r in results):
+            continue  # same solution found from another seed
+        joints = joints_of(x)
+        T = fk(joints)
+        if T is not None:
+            results.append(AutoAimResult(joints, aim_report(T, center), float(np.sum(np.abs(x - x_start)))))
+    return results
