@@ -52,39 +52,35 @@ motion:
         views: 8
         azimuth_deg: [85, 275]
         joints: {2_Joint: 1.1985, 3_Joint: -0.4029, 4_Joint: -0.1984, 5_Joint: 0.3012, 6_Joint: 0.7999}
-      - ring: 1                     # was 2_Joint 1.5353: fitted inside the limits
+      - ring: 1                     # planned: elevation 41.1 deg, distance 0.217 m, 0.0 deg off target
         views: 8
         azimuth_deg: [85, 275]
-        aim: {elevation_deg: 42, distance_m: 0.22}
-        joints: {2_Joint: 1.5353, 3_Joint: -1.3162, 4_Joint: 0.5096, 5_Joint: 0.2951, 6_Joint: 0.6225}
-      - ring: 2                     # elbow bent the other way (3_Joint > 0); was 6_Joint 1.5453
-        views: 6                    # (reached 47.3 deg before, so 47 deg is asked for here)
+        joints: {2_Joint: 1.5000, 3_Joint: -1.2950, 4_Joint: 0.5544, 5_Joint: 0.2999, 6_Joint: 0.6583}
+      - ring: 2                     # planned: elevation 47.0 deg, distance 0.219 m, 0.0 deg off target
+        views: 6                    # elbow bent the other way (3_Joint > 0)
         azimuth_deg: [85, 275]
-        aim: {elevation_deg: 47, distance_m: 0.22}
-        joints: {2_Joint: 0.1916, 3_Joint: 1.4737, 4_Joint: -0.7686, 5_Joint: 0.3420, 6_Joint: 1.5453}
+        joints: {2_Joint: 0.1828, 3_Joint: 1.4756, 4_Joint: -0.7675, 5_Joint: 0.3439, 6_Joint: 1.4964}
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A2
       # ---------------------------------------------------------------- side B
-      - ring: 2                     # was 5_Joint 3.03, 3_Joint -1.5418
+      - ring: 2                     # planned: elevation 50.0 deg, distance 0.220 m, 2.8 deg off target
         views: 6
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 50, distance_m: 0.22}
-        joints: {2_Joint: -0.1623, 3_Joint: -1.5418, 4_Joint: 0.8245, 5_Joint: 3.0190, 6_Joint: 1.2706}
+        joints: {2_Joint: -0.1743, 3_Joint: -1.5000, 4_Joint: 0.8008, 5_Joint: 3.0000, 6_Joint: 1.3378}
         before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
           - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
           - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
           - {4_Joint: 0.0, 5_Joint: 3.0, 6_Joint: 0.9}    # turn the wrist to side B, then down into B2
-      - ring: 1                     # was 5_Joint 3.03, 6_Joint 1.55
+      - ring: 1                     # searched: the fit inside the limits put the gripper into the plant
         views: 8
         azimuth_deg: [-95, 95]
         aim: {elevation_deg: 42, distance_m: 0.22}
         joints: {2_Joint: -0.7301, 3_Joint: -0.3915, 4_Joint: 0.4005, 5_Joint: 3.0190, 6_Joint: 1.5500}
-      - ring: 0                     # measured with 5_Joint 3.0192: fitted inside the limits
+      - ring: 0                     # planned: elevation 36.7 deg, distance 0.229 m, 1.2 deg off target
         views: 8
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 37, distance_m: 0.228}
-        joints: {2_Joint: -0.9705, 3_Joint: -0.0147, 4_Joint: 0.3348, 5_Joint: 3.0192, 6_Joint: 0.9188}
+        joints: {2_Joint: -0.9661, 3_Joint: -0.0356, 4_Joint: 0.3603, 5_Joint: 2.9992, 6_Joint: 0.8560}
         after:                      # crossing back B -> A, then the scan ends at the park pose
           - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant
           - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist back to the park orientation

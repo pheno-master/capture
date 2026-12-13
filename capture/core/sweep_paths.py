@@ -95,7 +95,8 @@ def same_bend_bounds(bounds: Mapping[str, tuple[float, float]], start: Mapping[s
 def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sweep_joint: str,
                        bounds: Mapping[str, tuple[float, float]], global_samples: int = 2000,
                        log: Callable[[str], None] = lambda _msg: None, progress=None,
-                       keep_bend: Sequence[str] = ()) -> ResolvedPath:
+                       keep_bend: Sequence[str] = (),
+                       valid: Callable[[Mapping[str, float]], tuple[bool, str]] | None = None) -> ResolvedPath:
     """The SweepPath for one config entry, with `aim` and `azimuth_deg` applied.
 
     The aim is first searched near the template (same arm configuration). If
@@ -103,7 +104,11 @@ def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sw
     range is searched (`global_samples` random poses; 0 = never) and of the
     poses that are good enough the one closest to the template is taken; it
     may bend the arm differently, but keeps the `keep_bend` joints on the side
-    of 0 the template has them. Raises ValueError if no pose is good enough
+    of 0 the template has them. With `valid` (e.g. a collision check against
+    the plant cylinder), poses it rejects are not used either; the check is
+    made at sweep joint = 0, which is enough when the plant stands on the
+    sweep joint's axis (turning that joint then never changes a collision).
+    Raises ValueError if no pose is good enough
     or the base joint's range exceeds its limits."""
     template = {sweep_joint: 0.0, **{k: float(v) for k, v in p.joints.items() if k != sweep_joint}}
     T = fk(template)
@@ -115,22 +120,29 @@ def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sw
         target = AimTarget(report.azimuth_deg, p.aim.elevation_deg, p.aim.distance_m)
         vary = [j for j in p.joints if j != sweep_joint]
         search = same_bend_bounds(bounds, template, keep_bend)
+
+        def shortfall(r: AutoAimResult) -> str | None:
+            short = aim_shortfall(r.report, p.aim.elevation_deg, p.aim.distance_m)
+            if short is None and valid is not None:
+                ok, why = valid({**r.joints, sweep_joint: 0.0})
+                short = None if ok else why
+            return short
+
         result = auto_aim(fk, template, vary, center, search, target=target, flips=False,
                           evals_per_start=120 * len(vary))
-        short = "no pose could be evaluated" if result is None else \
-            aim_shortfall(result.report, p.aim.elevation_deg, p.aim.distance_m)
+        short = "no pose could be evaluated" if result is None else shortfall(result)
         if short and global_samples > 0:
-            log(f"ring {p.ring}: near the template the best is {short}; searching the whole joint range ...")
+            log(f"ring {p.ring}: near the template: {short}; searching the whole joint range ...")
             found = global_aim(fk, template, vary, center, search, target=target, samples=global_samples,
                                progress=progress)
-            good = [r for r in found if aim_shortfall(r.report, p.aim.elevation_deg, p.aim.distance_m) is None]
+            good = [r for r in found if shortfall(r) is None]
             if good:
                 result, short = _nearest(good, template, vary), None
             elif found:
-                short = aim_shortfall(found[0].report, p.aim.elevation_deg, p.aim.distance_m)
+                short = shortfall(found[0])
         if short:
-            raise ValueError(f"ring {p.ring}: the best pose reaches {short}; lower the elevation or change the "
-                             f"distance for this ring")
+            raise ValueError(f"ring {p.ring}: no usable pose, the best one: {short}; lower the elevation or "
+                             f"change the distance for this ring")
         template, report = {**result.joints, sweep_joint: 0.0}, result.report
     if p.azimuth_deg:
         lo, hi = sweep_range_for_azimuths(fk, template, sweep_joint, center, *p.azimuth_deg)

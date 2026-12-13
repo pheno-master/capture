@@ -338,14 +338,20 @@ def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, sta
     return route
 
 
-def check_route_collisions(node: Node, cfg: ScanConfig, route: Route) -> None:
-    """Refuse a route with a step where the arm collides with the plant cylinder
-    or itself: move_group would reject the move (error 99999) mid-scan."""
+def state_validity_client(node: Node, cfg: ScanConfig):
+    """Collision checks against move_group's planning scene (with the plant cylinder, if added)."""
     from .state_validity import StateValidityClient
 
     validity = StateValidityClient(node, cfg.ros.planning_group)
     if not validity.wait_for_service(STARTUP_TIMEOUT_S):
         raise RuntimeError("no /check_state_validity service: is move_group running?")
+    return validity
+
+
+def check_route_collisions(node: Node, cfg: ScanConfig, route: Route) -> None:
+    """Refuse a route with a step where the arm collides with the plant cylinder
+    or itself: move_group would reject the move (error 99999) mid-scan."""
+    validity = state_validity_client(node, cfg)
     bad = invalid_steps(route, lambda joints: validity.check(dict(joints)))
     if bad:
         lines = "\n".join(f"  step {i} ({'view ' + str(route.steps[i].view_index) if route.steps[i].capture else 'waypoint'}"
@@ -366,10 +372,12 @@ def _plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, st
                     raise RuntimeError("base_sweep paths with aim or azimuth_deg need forward kinematics")
                 print("working out the sweep paths (aim, base joint ranges); this can take a minute ...", flush=True)
                 bounds = joint_search_bounds(node, cfg, list(cfg.ros.arm_joints))
+                validity = state_validity_client(node, cfg)
                 resolved = []
                 for i, p in enumerate(b.paths):
                     resolved.append(resolve_sweep_path(
                         p, fk, cfg.views.center, sweep_joint(cfg), bounds, keep_bend=cfg.ros.keep_bend,
+                        valid=lambda joints: validity.check(dict(joints)),
                         log=lambda m: print(m, flush=True),
                         progress=lambda done, total: print(f"  {done}/{total} samples", flush=True)))
                     print_resolved_path(i, resolved[-1], cfg)

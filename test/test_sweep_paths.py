@@ -153,3 +153,20 @@ def test_invalid_steps_report_rejected_configurations():
     route = plan_sweep_paths([SweepPath(0, {"j2": 1.0}, -0.5, 0.5, 3)], "j1", {"j1": 0.0, "j2": 1.0})
     check = lambda j: (j["j1"] < 0.4, "collision: plant <-> 4_Link")
     assert invalid_steps(route, check) == [(2, "collision: plant <-> 4_Link")]
+
+
+def test_resolve_skips_poses_that_collide_and_searches_further():
+    bounds = {"b": (-2.65, 2.65), "q": (-1.55, 1.55), "r": (0.1, 0.4), "w": (-1.0, 1.0)}
+    p = SweepPathSettings(1, {"q": 0.0, "r": 0.228, "w": 0.0}, aim=PathAimSettings(40, 0.22))
+    plain = resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=0)
+    assert plain.path.template["q"] > 0  # nearest pose: q bent up to ~0.1
+    # pretend every pose with q > 0 puts the gripper into the plant: the search must find one with q < 0
+    hits_plant = lambda j: (j["q"] <= 0, "collision: jiazhua_Link <-> plant")
+    seen = []
+    resolved = resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=600,
+                                  valid=lambda j: (seen.append(j["b"]), hits_plant(j))[1])
+    assert resolved.path.template["q"] <= 0 and resolved.report.elevation_deg == pytest.approx(40, abs=3)
+    assert set(seen) == {0.0}  # collisions are checked with the sweep joint at 0
+    with pytest.raises(ValueError, match="jiazhua_Link"):
+        resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=300,
+                           valid=lambda j: (False, "collision: jiazhua_Link <-> plant"))
