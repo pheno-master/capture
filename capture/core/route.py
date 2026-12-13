@@ -210,3 +210,14 @@ class RouteMover:
             if step.T_world_cam is not None and np.array_equal(step.T_world_cam, view):
                 return self._mover.move_joints(step.joints)
         return False
+
+
+def invalid_steps(route: Route, check: Callable[[Mapping[str, float]], tuple[bool, str]]) -> list[tuple[int, str]]:
+    """(step index, reason) for every step whose joint configuration `check`
+    rejects, e.g. because the arm would collide with the plant or itself."""
+    out = []
+    for i, step in enumerate(route.steps):
+        ok, reason = check(step.joints)
+        if not ok:
+            out.append((i, reason))
+    return out

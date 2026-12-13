@@ -145,3 +145,11 @@ def test_limit_violations_find_joints_a_servo_would_reject():
     bounds = {"5_Joint": (-3.02, 3.02), "6_Joint": (-1.57, 1.57)}
     steps = [{"5_Joint": 3.0192, "6_Joint": 1.27}, {"5_Joint": 3.03, "6_Joint": 1.27}, {"1_Joint": 9.0}]
     assert limit_violations(steps, bounds) == [(1, "5_Joint", 3.03)]
+
+
+def test_invalid_steps_report_rejected_configurations():
+    from capture.core.route import invalid_steps
+
+    route = plan_sweep_paths([SweepPath(0, {"j2": 1.0}, -0.5, 0.5, 3)], "j1", {"j1": 0.0, "j2": 1.0})
+    check = lambda j: (j["j1"] < 0.4, "collision: plant <-> 4_Link")
+    assert invalid_steps(route, check) == [(2, "collision: plant <-> 4_Link")]

@@ -27,7 +27,7 @@ from ..core.geometry import camera_target_to_ee_target, make_transform
 from ..core.limits import limit_violations, search_bounds, urdf_joint_limits
 from ..core.motion import RollSearchMover, roll_about_optical_axis
 from ..core.parking import JointParker, parse_joint_assignments
-from ..core.route import Route, RouteMover, SweepPath, plan_base_sweep, plan_route, plan_sweep_paths
+from ..core.route import Route, RouteMover, SweepPath, invalid_steps, plan_base_sweep, plan_route, plan_sweep_paths
 from ..core.sweep_paths import ResolvedPath, needs_kinematics, resolve_sweep_path
 from ..core.session import ScanSession
 from ..core.views import hemisphere_rings, hemisphere_views, shell_poses
@@ -334,7 +334,24 @@ def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, sta
                                for i, j, v in bad)
             raise RuntimeError("the route has joints outside their limits; the servo would ignore those moves "
                                f"(the real arm stays put while MoveIt thinks it moved):\n{lines}")
+        check_route_collisions(node, cfg, route)
     return route
+
+
+def check_route_collisions(node: Node, cfg: ScanConfig, route: Route) -> None:
+    """Refuse a route with a step where the arm collides with the plant cylinder
+    or itself: move_group would reject the move (error 99999) mid-scan."""
+    from .state_validity import StateValidityClient
+
+    validity = StateValidityClient(node, cfg.ros.planning_group)
+    if not validity.wait_for_service(STARTUP_TIMEOUT_S):
+        raise RuntimeError("no /check_state_validity service: is move_group running?")
+    bad = invalid_steps(route, lambda joints: validity.check(dict(joints)))
+    if bad:
+        lines = "\n".join(f"  step {i} ({'view ' + str(route.steps[i].view_index) if route.steps[i].capture else 'waypoint'}"
+                           f", ring {route.steps[i].ring}, path {route.steps[i].path}): {reason}" for i, reason in bad)
+        raise RuntimeError(f"{len(bad)} planned step(s) would collide, so move_group would refuse them:\n{lines}")
+    print(f"collision check: all {len(route.steps)} steps are free (plant cylinder and the arm itself)")
 
 
 def _plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: dict[str, float],
