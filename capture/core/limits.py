@@ -37,3 +37,17 @@ def search_bounds(joints: Sequence[str], model: Mapping[str, tuple[float, float]
             raise ValueError(f"empty joint range for {j}: [{lo}, {hi}]")
         bounds[j] = (lo, hi)
     return bounds
+
+
+def narrow_bounds(bounds: Mapping[str, tuple[float, float]],
+                  limits: Mapping[str, Sequence[float]]) -> Bounds:
+    """`bounds` with each joint in `limits` restricted further to [lo, hi]
+    (e.g. keep the elbow bent one way); raises if nothing is left."""
+    out: Bounds = dict(bounds)
+    for j, (lo, hi) in ((j, tuple(float(v) for v in r)) for j, r in limits.items()):
+        olo, ohi = out.get(j, (lo, hi))
+        nlo, nhi = max(lo, olo), min(hi, ohi)
+        if not nlo < nhi:
+            raise ValueError(f"limits for {j} [{lo}, {hi}] leave nothing within its range [{olo}, {ohi}]")
+        out[j] = (nlo, nhi)
+    return out

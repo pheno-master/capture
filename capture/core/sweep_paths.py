@@ -23,6 +23,7 @@ import numpy as np
 
 from .aim import AimReport, AimTarget, AutoAimResult, aim_report, auto_aim, global_aim
 from .config import SweepPathSettings
+from .limits import narrow_bounds
 from .route import SweepPath
 
 Fk = Callable[[Mapping[str, float]], "np.ndarray | None"]
@@ -92,7 +93,7 @@ def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sw
     that falls short, e.g. because a joint reaches its limit, the whole joint
     range is searched (`global_samples` random poses; 0 = never) and of the
     poses that are good enough the one closest to the template is taken; it
-    may bend the arm differently. Raises ValueError if no pose is good enough
+    may bend the arm differently, within the path's own `limits`. Raises ValueError if no pose is good enough
     or the base joint's range exceeds its limits."""
     template = {sweep_joint: 0.0, **{k: float(v) for k, v in p.joints.items() if k != sweep_joint}}
     T = fk(template)
@@ -103,13 +104,14 @@ def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sw
     if aimed:
         target = AimTarget(report.azimuth_deg, p.aim.elevation_deg, p.aim.distance_m)
         vary = [j for j in p.joints if j != sweep_joint]
-        result = auto_aim(fk, template, vary, center, bounds, target=target, flips=False,
+        search = narrow_bounds(bounds, p.limits)
+        result = auto_aim(fk, template, vary, center, search, target=target, flips=False,
                           evals_per_start=120 * len(vary))
         short = "no pose could be evaluated" if result is None else \
             aim_shortfall(result.report, p.aim.elevation_deg, p.aim.distance_m)
         if short and global_samples > 0:
             log(f"ring {p.ring}: near the template the best is {short}; searching the whole joint range ...")
-            found = global_aim(fk, template, vary, center, bounds, target=target, samples=global_samples,
+            found = global_aim(fk, template, vary, center, search, target=target, samples=global_samples,
                                progress=progress)
             good = [r for r in found if aim_shortfall(r.report, p.aim.elevation_deg, p.aim.distance_m) is None]
             if good:

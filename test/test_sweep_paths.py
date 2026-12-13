@@ -111,3 +111,19 @@ def test_resolve_searches_the_whole_range_when_the_nearby_search_falls_short():
     assert resolved.path.template["q"] < -1.0
     with pytest.raises(ValueError, match="44"):  # without the whole-range search it stops at the local maximum
         resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=0)
+
+
+def test_path_limits_keep_the_search_in_one_arm_configuration():
+    from capture.core.limits import narrow_bounds
+
+    bounds = {"b": (-2.65, 2.65), "q": (-1.55, 1.55), "r": (0.1, 0.4), "w": (-1.0, 1.0)}
+    assert narrow_bounds(bounds, {"q": [-3.0, 0.0]})["q"] == (-1.55, 0.0)
+    with pytest.raises(ValueError):
+        narrow_bounds(bounds, {"q": [2.0, 3.0]})
+    # 50 deg needs q < -1.1 in the fake arm: forbidding that leaves only the local maximum (44 deg)
+    p = SweepPathSettings(2, {"q": 0.3, "r": 0.228, "w": 0.0}, aim=PathAimSettings(50, 0.22), limits={"q": [0.0, 1.55]})
+    with pytest.raises(ValueError, match="44"):
+        resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=300)
+    p = SweepPathSettings(2, {"q": 0.3, "r": 0.228, "w": 0.0}, aim=PathAimSettings(44, 0.22), limits={"q": [0.0, 1.55]})
+    resolved = resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=300)
+    assert 0.0 <= resolved.path.template["q"] <= 1.55

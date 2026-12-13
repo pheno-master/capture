@@ -71,10 +71,16 @@ class SweepPathSettings:
     # Each lists only the joints it changes (radians); the others keep their values.
     before: tuple[Mapping[str, float], ...] = ()
     after: tuple[Mapping[str, float], ...] = ()
+    # Narrower joint ranges for the aim search of this path, e.g. {3_Joint: [-1.55, 0.0]} keeps the
+    # elbow bent the same way as on the other paths, so the arm never flips it between rings.
+    limits: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.min_deg < self.max_deg:
             raise ValueError("a sweep path needs min_deg < max_deg")
+        for j, r in self.limits.items():
+            if len(r) != 2 or not r[0] < r[1]:
+                raise ValueError(f"a sweep path's limits for {j} must be [lo, hi] with lo < hi")
         if self.views < 1:
             raise ValueError("a sweep path needs at least one view")
         if self.azimuth_deg and (len(self.azimuth_deg) != 2 or not self.azimuth_deg[0] < self.azimuth_deg[1]
@@ -175,6 +181,7 @@ class ScanConfig:
             for i, p in enumerate(b.paths):
                 templates += [(f"paths[{i}].before[{k}]", w) for k, w in enumerate(p.before)]
                 templates += [(f"paths[{i}].after[{k}]", w) for k, w in enumerate(p.after)]
+                templates.append((f"paths[{i}].limits", p.limits))
             for where, joints in templates:
                 unknown = set(joints) - set(self.ros.arm_joints)
                 if unknown:
