@@ -44,3 +44,12 @@ def test_joint_parker_moves_to_configured_joints():
     assert calls == [{"j1": 0.1}]
     with pytest.raises(ValueError):
         JointParker(M(), {})
+
+
+def test_fallback_seed_comes_second():
+    seeds = ik_seeds(["a", "b"], 4, 1.0, np.random.default_rng(0),
+                     first={"a": 1.4, "b": -0.3}, fallback={"a": 0.0, "b": 0.0})
+    assert seeds[0] == {"a": 1.4, "b": -0.3}
+    assert seeds[1] == {"a": 0.0, "b": 0.0}
+    assert len(seeds) == 4
+    assert ik_seeds(["a"], 1, 1.0, np.random.default_rng(0), fallback={"a": 0.0}) == [None]
