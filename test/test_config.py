@@ -2,7 +2,6 @@ from datetime import datetime
 
 import pytest
 
-import numpy as np
 import pytest
 import yaml
 
@@ -97,7 +96,7 @@ def test_defaults_and_nested(tmp_path):
     assert cfg.ros == RosSettings()
     assert cfg.ros.base_frame == "scan_world" and cfg.ros.arm_joints[0] == "1_Joint"  # JetCobot defaults
     assert cfg.ros.joint_limits_rad["5_Joint"] == (-2.85, 2.85) and cfg.ros.joint_limits_rad["1_Joint"] == (-2.9, 2.9)
-    assert cfg.ros.joint_limits_rad["2_Joint"][1] == pytest.approx(np.radians(130))
+    assert cfg.ros.joint_limits_rad["2_Joint"] == (-2.25, 2.25) and cfg.ros.joint_limits_rad["6_Joint"] == (-3.0, 3.0)
     assert cfg.ros.cable_limits_rad == {"6_Joint": (0.0, 1.5)}
     assert cfg.ros.keep_bend == ("3_Joint",) and cfg.capture.settle_time_s == 1.5
     assert cfg.views.center == (0, 0, 0.1)
