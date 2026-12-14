@@ -17,14 +17,13 @@ motion:
     transit_via_park: false
     paths:
       - ring: 0
-        aim: {elevation_deg: 56.8, distance_m: 0.40}
         views: 20
         azimuth_deg: [-7, 323]
-        joints: {2_Joint: 1.0678, 3_Joint: -0.0263, 4_Joint: -0.3599, 5_Joint: 0.2997, 6_Joint: 1.0436}
+        joints: {2_Joint: 0.9269, 3_Joint: -0.0002, 4_Joint: 0.0986, 5_Joint: 0.2034, 6_Joint: 1.1634}
       - ring: 1
         aim: {elevation_deg: 66.7, distance_m: 0.425}
         views: 14
-        azimuth_deg: [-13, 318]
+        azimuth_deg: [-13, 316]
         joints: {2_Joint: 0.3851, 3_Joint: 1.4998, 4_Joint: -0.9806, 5_Joint: 0.3083, 6_Joint: 1.4986}
 
 obstacle:
