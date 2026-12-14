@@ -1,0 +1,109 @@
+# Wide scan: two rings and a cap of views from above, with the arm hanging from the ceiling.
+#
+#   ring 0: low and wide   (asked: 30 deg elevation, 0.25 m from the plant centre)
+#   ring 1: higher         (asked: 50 deg, 0.25 m)
+#   ring 2: cap from above (asked: 70 deg, 0.25 m; 4 views, side A only)
+#
+# Sequence (one crossing over the plant in each direction):
+#   park -> A0 -> A1 -> cap -> crossing -> B1 -> B0 -> crossing back -> park
+#
+# Each ring is two half-rings. Within a half-ring only 1_Joint turns, which carries the camera
+# around the plant at a fixed elevation and distance.
+#   side A: the arm leans to one side (2_Joint > 0), covers plant directions 85..275 deg
+#   side B: the mirrored side (2_Joint < 0, wrist turned ~163 deg), covers -95..95 deg
+# The two sides overlap by 10 deg at each seam.
+#
+# The cap is not taken from straight above the plant: a camera on the 1_Joint axis would only
+# spin in place, giving images from one point (no depth). At 70 deg it sits beside the axis, so
+# turning 1_Joint moves it around the plant and the cap views see the canopy from different places.
+#
+# Every pose is fitted on the robot by --plan-route (aim:), starting from the matching pose of
+# scan.yaml, inside the hard joint limits (set in code), keeping the elbow bent as in the given
+# joints, and free of collisions with the plant cylinder. Paste the printed joints back here and
+# delete aim: to freeze them. If a target is out of reach, the plan says how far it got: lower that
+# ring's elevation_deg or distance_m and plan again.
+#
+# The robot setup (frames, topics, joint names and limits) and the capture settings are set in code
+# (RosSettings, CaptureSettings); this file only describes the scan.
+
+output_root: /home/jetson/scans
+plant_id: plant01
+notes: "arm upside-down; wide scan: 2 rings x 2 half-rings + 4 views from above"
+
+views:                              # here only the plant centre is used (and stored in the metadata)
+  center: [0.0, 0.0, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
+  radius: 0.25
+  elevations_deg: [30, 50, 70]
+  radii: [0.25, 0.25, 0.25]
+  views_per_ring: [20, 14, 4]
+  azimuth_range_deg: [0, 360]
+  up: [0, 0, 1]
+
+motion:
+  route: base_sweep
+  sweep_joint: 1_Joint
+  max_joint_step_rad: 1.2
+  base_sweep:
+    transit_via_park: false         # sides are switched once, through the crossing waypoints below
+    paths:
+      # The elbow is bent one way (3_Joint <= 0) for A0, B1 and B0, the other way (3_Joint > 0) for A1
+      # and the cap, which need it to get that high. Both flips happen with the upper arm out flat at the
+      # top (2_Joint = 1.5), where the straightened forearm is far from the plant.
+      # ---------------------------------------------------------------- side A
+      - ring: 0                     # low and wide; starts from scan.yaml's A0
+        views: 10
+        azimuth_deg: [85, 275]
+        aim: {elevation_deg: 30, distance_m: 0.25}
+        joints: {2_Joint: 1.1985, 3_Joint: -0.4029, 4_Joint: -0.1984, 5_Joint: 0.3012, 6_Joint: 0.7999}
+      - ring: 1                     # higher; elbow bent the other way; starts from scan.yaml's A2
+        views: 7
+        azimuth_deg: [85, 275]
+        aim: {elevation_deg: 50, distance_m: 0.25}
+        joints: {2_Joint: 0.1828, 3_Joint: 1.4756, 4_Joint: -0.7675, 5_Joint: 0.3439, 6_Joint: 1.4964}
+        before:                     # flip the elbow at the top, upper arm out flat, away from the plant
+          - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A1
+      - ring: 2                     # cap from above: 4 views spread over 240 deg, same arm configuration as A1
+        views: 4
+        azimuth_deg: [60, 300]
+        aim: {elevation_deg: 70, distance_m: 0.25}
+        joints: {2_Joint: 0.1828, 3_Joint: 1.4756, 4_Joint: -0.7675, 5_Joint: 0.3439, 6_Joint: 1.4964}
+      # ---------------------------------------------------------------- side B
+      - ring: 1                     # higher; starts from scan.yaml's B2
+        views: 7
+        azimuth_deg: [-95, 95]
+        aim: {elevation_deg: 50, distance_m: 0.25}
+        joints: {2_Joint: -0.1708, 3_Joint: -1.4631, 4_Joint: 0.7972, 5_Joint: 2.8500, 6_Joint: 1.3313}
+        before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
+          - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
+          - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
+          - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
+          - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # turn the wrist to side B, then down into B1
+      - ring: 0                     # low and wide; starts from scan.yaml's B0
+        views: 10
+        azimuth_deg: [-95, 95]
+        aim: {elevation_deg: 30, distance_m: 0.25}
+        joints: {2_Joint: -0.9936, 3_Joint: -0.0004, 4_Joint: 0.4127, 5_Joint: 2.8500, 6_Joint: 0.5153}
+        after:                      # crossing back B -> A, then the scan ends at the park pose
+          - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # wrist as on the way in, before swinging over the plant
+          - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant (same pose as on the way in)
+          - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist back to the park orientation
+          - {2_Joint: 1.50, 3_Joint: -1.50}               # swing up to side A still folded
+          - {2_Joint: 1.50, 3_Joint: -1.05}               # retract on side A
+
+obstacle:                           # the plant in MoveIt: every move, waypoints included, goes around it
+  enabled: true                     # wider than in scan.yaml (0.12 m): keeps the arm further from the plant
+  center: [0.0, 0.0, -0.585]        # cylinder centre in scan_world: the top is at -0.42
+  radius: 0.18
+  height: 0.33
+  planning_frame: base_link         # robot model link the obstacle is stored relative to
+
+park:
+  enabled: true
+  wait_for_enter: true
+  joints:
+    1_Joint: 0.0
+    2_Joint: 1.5
+    3_Joint: -0.25
+    4_Joint: -0.3
+    5_Joint: 1.57
+    6_Joint: 0.45

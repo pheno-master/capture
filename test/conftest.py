@@ -28,3 +28,9 @@ def pose() -> np.ndarray:
 def scan_config_path() -> Path:
     """The config the robot scans with, so the tests check the real setup."""
     return ROOT / "config" / "scan.yaml"
+
+
+@pytest.fixture(params=["scan.yaml", "scan_wide.yaml"])
+def any_scan_config_path(request) -> Path:
+    """Every scan config in config/: the rules that hold for all of them are checked on each."""
+    return ROOT / "config" / request.param

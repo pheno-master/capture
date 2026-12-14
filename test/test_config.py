@@ -10,7 +10,8 @@ from capture.core.limits import limit_violations
 from capture.core.route import SweepPath, plan_sweep_paths
 
 
-def test_scan_config_uses_the_robot_setup_from_code(scan_config_path):
+def test_scan_config_uses_the_robot_setup_from_code(any_scan_config_path):
+    scan_config_path = any_scan_config_path
     raw = yaml.safe_load(scan_config_path.read_text())
     assert "ros" not in raw and "capture" not in raw  # robot setup and capture settings live in code
     cfg = load_config(scan_config_path)
@@ -28,7 +29,8 @@ def test_scan_config_half_rings_cover_the_plant_all_round(scan_config_path):
     assert sum(p.views for p in paths) == 44
 
 
-def test_scan_config_fixed_poses_and_waypoints_are_inside_the_hard_limits(scan_config_path):
+def test_scan_config_fixed_poses_and_waypoints_are_inside_the_hard_limits(any_scan_config_path):
+    scan_config_path = any_scan_config_path
     cfg = load_config(scan_config_path)
     paths = cfg.motion.base_sweep.paths
     fixed = [dict(p.joints) for p in paths if p.aim.elevation_deg is None and p.aim.distance_m is None]
@@ -36,7 +38,8 @@ def test_scan_config_fixed_poses_and_waypoints_are_inside_the_hard_limits(scan_c
     assert limit_violations(fixed, cfg.ros.joint_limits_rad) == []
 
 
-def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(scan_config_path):
+def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(any_scan_config_path):
+    scan_config_path = any_scan_config_path
     """The forearm points straight down when 2_Joint + 3_Joint = 0; that must only happen with
     2_Joint near 1.5 (at the top), never with the arm hanging over the plant."""
     cfg = load_config(scan_config_path)
@@ -51,7 +54,21 @@ def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(scan_confi
             q2 = prev["2_Joint"] + t * (step.joints["2_Joint"] - prev["2_Joint"])
             assert q2 > 1.4, f"forearm straight down with 2_Joint = {q2:.2f}"
         prev = step.joints
-    assert route.capture_count() == 44
+    assert route.capture_count() == sum(p.views for p in cfg.motion.base_sweep.paths)
+
+
+def test_wide_config_two_rings_all_round_plus_a_cap_from_above():
+    from pathlib import Path
+
+    paths = load_config(Path(__file__).resolve().parents[1] / "config" / "scan_wide.yaml").motion.base_sweep.paths
+    for ring in (0, 1):
+        sides = sorted(tuple(p.azimuth_deg) for p in paths if p.ring == ring)
+        assert sides == [(-95, 95), (85, 275)]
+    cap = [p for p in paths if p.ring == 2]
+    assert len(cap) == 1 and cap[0].views == 4 and cap[0].aim.elevation_deg == 70
+    assert sum(p.views for p in paths) == 38
+    low = [p for p in paths if p.ring == 0]
+    assert all(p.aim.elevation_deg == 30 and p.aim.distance_m == 0.26 for p in low)
 
 
 def test_unknown_key_is_rejected():
