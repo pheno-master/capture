@@ -128,8 +128,28 @@ def plan_route(rings: Sequence[Sequence[np.ndarray]], solve: Solve, start: Mappi
     return Route(tuple(steps), tuple(unreachable), dict(start))
 
 
+def split_move(current: Mapping[str, float], target: Mapping[str, float],
+               groups: Sequence[Sequence[str]], tolerance: float = 1e-6) -> list[Joints]:
+    """The intermediate configurations for moving from `current` to `target`
+    one joint group at a time, in the order of `groups` (e.g. base, then
+    shoulder and elbow together, then each wrist joint). Returns the
+    configurations after each group except the last changing one (that one is
+    `target` itself); empty if at most one group changes. Joints in no group
+    move with the last step."""
+    changing = [g for g in groups if any(abs(target.get(j, current.get(j, 0.0)) - current.get(j, 0.0)) > tolerance
+                                         for j in g if j in target)]
+    if len(changing) < 2:
+        return []
+    steps, pose = [], dict(current)
+    for group in changing[:-1]:
+        pose = {**pose, **{j: float(target[j]) for j in group if j in target}}
+        steps.append(dict(pose))
+    return steps
+
+
 def plan_sweep_paths(paths: Sequence[SweepPath], sweep_joint: str, start: Mapping[str, float],
-                     transit: Mapping[str, float] | None = None) -> Route:
+                     transit: Mapping[str, float] | None = None,
+                     move_groups: Sequence[Sequence[str]] | None = None) -> Route:
     """Sweeps of the base joint, one per path, in the given order.
 
     Within a path only the sweep joint turns, so the arm rotates rigidly about
@@ -142,6 +162,13 @@ def plan_sweep_paths(paths: Sequence[SweepPath], sweep_joint: str, start: Mappin
     other half of a ring) never swings the arm across the plant. A path's
     `before` and `after` waypoints are visited (without images) right before
     its first and after its last view; each lists only the joints it changes.
+
+    With `move_groups`, every move that changes more than one group (the
+    transits, and the approach to each path's first view) is split into one
+    move per group, in that order, as extra steps without images. The real
+    JetCobot refused some moves that changed all its joints at once, and took
+    the same move one joint at a time. Moves along a path change only the
+    sweep joint, so they are never split.
     """
     if not paths:
         raise ValueError("need at least one sweep path")
@@ -150,17 +177,22 @@ def plan_sweep_paths(paths: Sequence[SweepPath], sweep_joint: str, start: Mappin
     steps: list[RouteStep] = []
     current: Joints = dict(start)
     view_index = 0
+
+    def go(target: Joints, ring: int, path_index: int, view: int = -1, capture: bool = False) -> Joints:
+        for pose in split_move(current, target, move_groups or ()):
+            steps.append(RouteStep(-1, ring, None, pose, path_index, capture=False))
+        steps.append(RouteStep(view, ring, None, target, path_index, capture=capture))
+        return target
+
     for path_index, path in enumerate(paths):
         if path.views < 1:
             raise ValueError("every path needs at least one view")
         if not path.min_rad < path.max_rad:
             raise ValueError("a sweep path needs min < max")
         if transit is not None and path_index > 0:
-            current = {**current, **transit}
-            steps.append(RouteStep(-1, path.ring, None, current, path_index, capture=False))
+            current = go({**current, **transit}, path.ring, path_index)
         for waypoint in path.before:
-            current = {**current, **{k: float(v) for k, v in waypoint.items()}}
-            steps.append(RouteStep(-1, path.ring, None, current, path_index, capture=False))
+            current = go({**current, **{k: float(v) for k, v in waypoint.items()}}, path.ring, path_index)
         if path.views > 1:
             angles = np.linspace(path.min_rad, path.max_rad, path.views)
         else:
@@ -169,12 +201,10 @@ def plan_sweep_paths(paths: Sequence[SweepPath], sweep_joint: str, start: Mappin
             angles = angles[::-1]
         base = {**current, **{k: float(v) for k, v in path.template.items() if k != sweep_joint}}
         for angle in angles:
-            current = {**base, sweep_joint: float(angle)}
-            steps.append(RouteStep(view_index, path.ring, None, current, path_index))
+            current = go({**base, sweep_joint: float(angle)}, path.ring, path_index, view_index, capture=True)
             view_index += 1
         for waypoint in path.after:
-            current = {**current, **{k: float(v) for k, v in waypoint.items()}}
-            steps.append(RouteStep(-1, path.ring, None, current, path_index, capture=False))
+            current = go({**current, **{k: float(v) for k, v in waypoint.items()}}, path.ring, path_index)
     return Route(tuple(steps), (), dict(start))
 
 

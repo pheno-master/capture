@@ -18,11 +18,10 @@
 # sideways on the gripper, the wrist runs out of range before the camera looks steeply down.
 # Ring 1 is the view from above, at a slant from all sides.
 #
-# Every pose is fitted on the robot by --plan-route (aim:), starting from the matching pose of
-# scan.yaml, inside the hard joint limits (set in code), keeping the elbow bent as in the given
-# joints, and free of collisions with the plant cylinder. Paste the printed joints back here and
-# delete aim: to freeze them. If a target is out of reach, the plan says how far it got: lower that
-# ring's elevation_deg or distance_m and plan again.
+# Every pose was fitted on the robot by --plan-route inside the hard joint limits (set in code), aims
+# within 20 mm of the plant axis and is free of collisions with the plant cylinder. Moves between rings
+# and through the crossing go one joint group at a time (set in code): the real arm refused the move
+# into side B when it changed all six joints at once.
 #
 # The robot setup (frames, topics, joint names and limits) and the capture settings are set in code
 # (RosSettings, CaptureSettings); this file only describes the scan.
@@ -62,11 +61,10 @@ motion:
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A1
       # ---------------------------------------------------------------- side B
-      - ring: 1                     # fitted on the robot: the 2.85 fit missed the plant axis by 58 mm
+      - ring: 1                     # planned: elevation 50.0 deg, distance 0.250 m, 3.5 deg off target, axis miss 15 mm
         views: 7
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 50, distance_m: 0.25}
-        joints: {2_Joint: -0.3663, 3_Joint: -1.4005, 4_Joint: 0.8862, 5_Joint: 2.8500, 6_Joint: 1.4787}
+        joints: {2_Joint: -0.3938, 3_Joint: -1.4514, 4_Joint: 0.9708, 5_Joint: 3.0000, 6_Joint: 1.3557}
         before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
           - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist to the park orientation first: with A1's wrist the
@@ -74,11 +72,10 @@ motion:
           - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
           - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
           - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # turn the wrist to side B, then down into B1
-      - ring: 0                     # fitted on the robot: the 2.85 fit missed the plant axis by 41 mm
+      - ring: 0                     # planned: elevation 36.6 deg, distance 0.250 m, 0.0 deg off target, axis miss 0 mm
         views: 10
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 35, distance_m: 0.25}
-        joints: {2_Joint: -1.0323, 3_Joint: -0.0629, 4_Joint: 0.4172, 5_Joint: 2.8500, 6_Joint: 0.3338}
+        joints: {2_Joint: -1.0922, 3_Joint: -0.0000, 4_Joint: 0.4454, 5_Joint: 2.9902, 6_Joint: 0.4760}
         after:                      # crossing back B -> A, then the scan ends at the park pose
           - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # wrist as on the way in, before swinging over the plant
           - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant (same pose as on the way in)

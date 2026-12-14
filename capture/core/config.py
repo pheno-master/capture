@@ -29,6 +29,11 @@ JETCOBOT_ARM_JOINTS = ("1_Joint", "2_Joint", "3_Joint", "4_Joint", "5_Joint", "6
 # unchanged image (CaptureSettings.min_image_change). Every planned step is checked against these.
 JETCOBOT_JOINT_LIMITS = {"1_Joint": (-3.0, 3.0), "2_Joint": (-1.5, 1.5), "3_Joint": (-1.5, 1.5),
                          "4_Joint": (-1.5, 1.5), "5_Joint": (-3.0, 3.0), "6_Joint": (0.0, 1.5)}
+# Moves between rings and through the crossing are split into one move per group, in this order: the
+# real JetCobot refused a move into side B that changed all six joints at once, and took the same move one
+# joint at a time. Shoulder and elbow move together: apart, the forearm can swing into poses no waypoint
+# was designed for (e.g. up into the ceiling).
+JETCOBOT_MOVE_GROUPS = (("1_Joint",), ("2_Joint", "3_Joint"), ("4_Joint",), ("6_Joint",), ("5_Joint",))
 # Joints whose bend direction (sign) an aim search keeps from its starting pose, so the elbow is never
 # flipped over by a search; flips happen only where the config's waypoints put them.
 JETCOBOT_KEEP_BEND = ("3_Joint",)
@@ -57,6 +62,7 @@ class RosSettings:
     # Limits used for planning and checking; joints not listed here use the robot model's limits.
     joint_limits_rad: Mapping[str, tuple[float, float]] = field(default_factory=lambda: dict(JETCOBOT_JOINT_LIMITS))
     keep_bend: tuple[str, ...] = JETCOBOT_KEEP_BEND  # aim searches keep these joints' sign from the start pose
+    move_groups: tuple[tuple[str, ...], ...] = JETCOBOT_MOVE_GROUPS  # transits move one group at a time
 
     def __post_init__(self) -> None:
         if self.mover not in ("move_group", "moveit_py"):

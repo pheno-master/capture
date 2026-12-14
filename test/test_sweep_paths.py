@@ -180,3 +180,37 @@ def test_given_poses_must_look_at_the_plant_too():
     with pytest.raises(ValueError, match="as given"):
         resolve_sweep_path(SweepPathSettings(0, off), _ring_fk(), CENTER, "b", BOUNDS)
     assert resolve_sweep_path(SweepPathSettings(0, A0), _ring_fk(), CENTER, "b", BOUNDS).report.axis_miss_m < 0.001
+
+
+GROUPS = (("1_Joint",), ("2_Joint", "3_Joint"), ("4_Joint",), ("6_Joint",), ("5_Joint",))
+
+
+def test_split_move_takes_the_refused_move_into_side_b_one_group_at_a_time():
+    from capture.core.route import split_move
+
+    waypoint = {"1_Joint": 1.1816, "2_Joint": 0.0, "3_Joint": -1.5, "4_Joint": 0.0, "5_Joint": 2.85, "6_Joint": 0.9}
+    b1 = {"1_Joint": 1.7837, "2_Joint": -0.3938, "3_Joint": -1.4514, "4_Joint": 0.9708, "5_Joint": 3.0,
+          "6_Joint": 1.3557}
+    steps = split_move(waypoint, b1, GROUPS)
+    changed = [sorted(k for k in b1 if abs((steps[i - 1] if i else waypoint)[k] - s[k]) > 1e-9)
+               for i, s in enumerate(steps + [b1])]
+    # the order that worked on the robot by hand, with shoulder and elbow together
+    assert changed == [["1_Joint"], ["2_Joint", "3_Joint"], ["4_Joint"], ["6_Joint"], ["5_Joint"]]
+    assert split_move(waypoint, {**waypoint, "1_Joint": 0.5}, GROUPS) == []  # one group: nothing to split
+
+
+def test_route_splits_transits_but_not_the_sweep_along_a_path():
+    a = SweepPath(0, {"2_Joint": 1.0, "3_Joint": -0.4, "4_Joint": -0.2, "5_Joint": 0.3, "6_Joint": 0.8}, -0.5, 0.5, 3)
+    b = SweepPath(1, {"2_Joint": -0.4, "3_Joint": -1.45, "4_Joint": 0.97, "5_Joint": 3.0, "6_Joint": 1.36},
+                  1.0, 1.8, 3, before=({"2_Joint": 0.0, "3_Joint": -1.5, "4_Joint": 0.0, "5_Joint": 2.85},))
+    start = {"1_Joint": 0.0, "2_Joint": 1.5, "3_Joint": -0.25, "4_Joint": -0.3, "5_Joint": 1.57, "6_Joint": 0.45}
+    plain = plan_sweep_paths([a, b], "1_Joint", start)
+    split = plan_sweep_paths([a, b], "1_Joint", start, move_groups=GROUPS)
+    assert split.capture_count() == plain.capture_count() == 6
+    assert [s.joints for s in split.steps if s.capture] == [s.joints for s in plain.steps if s.capture]
+    assert len(split.steps) > len(plain.steps)
+    prev = dict(start)
+    for step in split.steps:  # every single move changes at most one group
+        moved = {i for i, g in enumerate(GROUPS) if any(abs(step.joints[j] - prev[j]) > 1e-9 for j in g)}
+        assert len(moved) <= 1, (step, moved)
+        prev = step.joints

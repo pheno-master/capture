@@ -37,6 +37,7 @@ from .joint_source import RosJointSource
 from .tf_pose_source import TfPoseSource
 
 STARTUP_TIMEOUT_S = 10.0
+FK_READY_TIMEOUT_S = 60.0  # move_group answers FK with a transform error until its transforms have arrived
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -297,7 +298,10 @@ def build_camera_fk(node: Node, cfg: ScanConfig, poses: TfPoseSource, clock: Ros
     if not fk_client.wait_for_service(STARTUP_TIMEOUT_S):
         raise RuntimeError("no /compute_fk service: is move_group running?")
     home = {j: 0.0 for j in cfg.ros.arm_joints}
-    if not fk_client.wait_until_answering(home, STARTUP_TIMEOUT_S):
+    if fk_client.pose(home) is None:  # right after start-up move_group may not have all transforms yet
+        print(f"forward kinematics not ready yet ({fk_client.last_error}); waiting up to {FK_READY_TIMEOUT_S:.0f} s ...",
+              flush=True)
+    if not fk_client.wait_until_answering(home, FK_READY_TIMEOUT_S):
         raise RuntimeError(f"forward kinematics does not work yet: {fk_client.last_error} "
                            f"(link {cfg.ros.ee_link}, frame {cfg.ros.model_frame}). If move_group was just "
                            f"started, wait until it prints 'You can start planning now!' and try again.")
@@ -397,7 +401,7 @@ def _plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, st
                 if not cfg.park.enabled:
                     raise RuntimeError("motion.base_sweep.transit_via_park needs park.enabled and park.joints")
                 transit = dict(cfg.park.joints)
-            return plan_sweep_paths(paths, sweep_joint(cfg), start, transit)
+            return plan_sweep_paths(paths, sweep_joint(cfg), start, transit, move_groups=cfg.ros.move_groups)
         return plan_base_sweep(b.rings, sweep_joint(cfg), np.radians(b.min_deg), np.radians(b.max_deg),
                                b.counts(), start)
     return plan_scan_route(node, cfg, T_ee_cam, start)

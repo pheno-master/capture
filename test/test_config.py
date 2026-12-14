@@ -44,9 +44,12 @@ def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(any_scan_c
     2_Joint near 1.5 (at the top), never with the arm hanging over the plant."""
     cfg = load_config(scan_config_path)
     paths = [SweepPath(p.ring, p.joints, -1.0, 1.0, p.views, p.before, p.after) for p in cfg.motion.base_sweep.paths]
-    route = plan_sweep_paths(paths, "1_Joint", dict(cfg.park.joints))
+    route = plan_sweep_paths(paths, "1_Joint", dict(cfg.park.joints), move_groups=cfg.ros.move_groups)
     prev = dict(cfg.park.joints)
     for step in route.steps:
+        # the forearm never points up toward the ceiling (2_Joint + 3_Joint is its angle from straight down;
+        # within each move it changes linearly, so checking every step's end is enough)
+        assert abs(step.joints["2_Joint"] + step.joints["3_Joint"]) < 1.95, step
         a = prev["2_Joint"] + prev["3_Joint"]
         b = step.joints["2_Joint"] + step.joints["3_Joint"]
         if a * b <= 0 and a != b:
@@ -57,7 +60,7 @@ def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(any_scan_c
     assert route.capture_count() == sum(p.views for p in cfg.motion.base_sweep.paths)
 
 
-def test_wide_config_two_rings_all_round_the_low_one_wider():
+def test_wide_config_two_rings_all_round_the_low_one_lower():
     from pathlib import Path
 
     paths = load_config(Path(__file__).resolve().parents[1] / "config" / "scan_wide.yaml").motion.base_sweep.paths
@@ -65,9 +68,6 @@ def test_wide_config_two_rings_all_round_the_low_one_wider():
     for ring in (0, 1):
         sides = sorted(tuple(p.azimuth_deg) for p in paths if p.ring == ring)
         assert sides == [(-95, 95), (85, 275)]
-    low = [p.aim.elevation_deg for p in paths if p.ring == 0 and p.aim.elevation_deg is not None]
-    high = [p.aim.elevation_deg for p in paths if p.ring == 1 and p.aim.elevation_deg is not None]
-    assert not low or not high or max(low) < min(high)  # while still fitted (aim:), ring 0 is the lower one
     assert sum(p.views for p in paths) == 34
 
 def test_unknown_key_is_rejected():
