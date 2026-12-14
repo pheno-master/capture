@@ -31,7 +31,7 @@ plant_id: plant01
 notes: "arm upside-down; wide scan: 2 rings x 2 half-rings"
 
 views:                              # here only the plant centre is used (and stored in the metadata)
-  center: [0.0, 0.0, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
+  center: [0.00, 0.00, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
   radius: 0.25
   elevations_deg: [35, 50]
   radii: [0.25, 0.25]
@@ -59,44 +59,44 @@ motion:
         azimuth_deg: [85, 275]
         joints: {2_Joint: 0.3851, 3_Joint: 1.4998, 4_Joint: -0.9806, 5_Joint: 0.3083, 6_Joint: 1.4986}
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
-          - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A1
+          - {2_Joint: 1.50, 3_Joint: 0.00}                 # straighten the forearm outward, then MoveIt lowers into A1
       # ---------------------------------------------------------------- side B
       - ring: 1                     # planned: elevation 50.0 deg, distance 0.250 m, 3.5 deg off target, axis miss 15 mm
         views: 7
         azimuth_deg: [-95, 95]
         joints: {2_Joint: -0.3938, 3_Joint: -1.4514, 4_Joint: 0.9708, 5_Joint: 3.0000, 6_Joint: 1.3557}
         before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
-          - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
-          - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist to the park orientation first: with A1's wrist the
+          - {2_Joint: 1.50, 3_Joint: 0.00}                 # back up: upper arm out flat, forearm straight outward
+          - {4_Joint: -0.30, 5_Joint: 0.20, 6_Joint: 0.00}   # wrist to the park orientation first: with A1's wrist the
                                                           # folded elbow puts the gripper into the arm's base links
           - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
-          - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
-          - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # turn the wrist to side B, then down into B1
+          - {2_Joint: 0.00, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
+          - {4_Joint: 0.00, 5_Joint: 2.85, 6_Joint: 0.90}   # turn the wrist to side B, then down into B1
       - ring: 0                     # planned: elevation 36.6 deg, distance 0.250 m, 0.0 deg off target, axis miss 0 mm
         views: 10
         azimuth_deg: [-95, 95]
         joints: {2_Joint: -1.0922, 3_Joint: -0.0000, 4_Joint: 0.4454, 5_Joint: 2.9902, 6_Joint: 0.4760}
         after:                      # crossing back B -> A, then the scan ends at the park pose
-          - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # wrist as on the way in, before swinging over the plant
-          - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant (same pose as on the way in)
-          - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist back to the park orientation
+          - {4_Joint: 0.00, 5_Joint: 2.85, 6_Joint: 0.90}   # wrist as on the way in, before swinging over the plant
+          - {2_Joint: 0.00, 3_Joint: -1.50}                # fold the elbow and come up over the plant (same pose as on the way in)
+          - {4_Joint: -0.30, 5_Joint: 0.20, 6_Joint: 0.00}   # wrist back to the park orientation
           - {2_Joint: 1.50, 3_Joint: -1.50}               # swing up to side A still folded
           - {2_Joint: 1.50, 3_Joint: -1.05}               # retract on side A
 
 obstacle:                           # the plant in MoveIt: every move, waypoints included, goes around it
   enabled: true                     # wider than in scan.yaml (0.12 m): keeps the arm further from the plant
-  center: [0.0, 0.0, -0.585]        # cylinder centre in scan_world: the top is at -0.42
-  radius: 0.2
-  height: 0.3
+  center: [0.00, 0.00, -0.585]        # cylinder centre in scan_world: the top is at -0.42
+  radius: 0.20
+  height: 0.30
   planning_frame: base_link         # robot model link the obstacle is stored relative to
 
 park:
   enabled: true
   wait_for_enter: true
   joints:
-    1_Joint: 0.0
-    2_Joint: 1.5
+    1_Joint: 0.00
+    2_Joint: 1.50
     3_Joint: -0.25
-    4_Joint: -0.3
+    4_Joint: -0.30
     5_Joint: 1.57
     6_Joint: 0.45
