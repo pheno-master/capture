@@ -28,12 +28,11 @@ from .route import SweepPath
 
 Fk = Callable[[Mapping[str, float]], "np.ndarray | None"]
 
-# An aimed template must look at the plant this well. Side B cannot turn the camera fully round
-# (5_Joint is limited below the 3.02 rad that would centre it), so it points ~10 deg beside the plant
-# centre; with the camera's 110 deg field of view the plant stays well inside the image, and every
-# image's pose comes from forward kinematics, so that is accepted.
-MAX_OFF_TARGET_DEG = 15.0
-MAX_AXIS_MISS_M = 0.06  # how close the line of sight must pass the plant axis
+# Every path's pose (aimed or given) must look at the plant this well. The axis miss is the limit
+# that matters: a line of sight passing more than 20 mm beside the plant axis gives images too
+# off-centre to be usable.
+MAX_OFF_TARGET_DEG = 10.0
+MAX_AXIS_MISS_M = 0.025  # how close the line of sight must pass the plant axis
 MAX_POSITION_ERROR = 3.0  # degrees of elevation (or cm of distance) from the requested position
 
 
@@ -120,6 +119,12 @@ def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sw
         raise RuntimeError(f"forward kinematics failed for the ring {p.ring} path template")
     report = aim_report(T, center)
     aimed = p.aim.elevation_deg is not None or p.aim.distance_m is not None
+    if not aimed:
+        short = aim_shortfall(report, None, None)
+        if short:
+            raise ValueError(f"ring {p.ring} (joints as given) does not look at the plant well enough: {short} "
+                             f"(allowed: {MAX_OFF_TARGET_DEG:.0f} deg off target, axis miss "
+                             f"{1000 * MAX_AXIS_MISS_M:.0f} mm)")
     if aimed:
         target = AimTarget(report.azimuth_deg, p.aim.elevation_deg, p.aim.distance_m)
         vary = [j for j in p.joints if j != sweep_joint]

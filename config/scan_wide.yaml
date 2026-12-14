@@ -62,9 +62,10 @@ motion:
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A1
       # ---------------------------------------------------------------- side B
-      - ring: 1                     # planned: elevation 50.0 deg, distance 0.250 m, 14.1 deg off target
-        views: 7                    # (5_Joint capped at 2.85: the camera points a little beside the centre)
+      - ring: 1                     # fitted on the robot: the 2.85 fit missed the plant axis by 58 mm
+        views: 7
         azimuth_deg: [-95, 95]
+        aim: {elevation_deg: 50, distance_m: 0.25}
         joints: {2_Joint: -0.3663, 3_Joint: -1.4005, 4_Joint: 0.8862, 5_Joint: 2.8500, 6_Joint: 1.4787}
         before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
@@ -73,9 +74,10 @@ motion:
           - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
           - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
           - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # turn the wrist to side B, then down into B1
-      - ring: 0                     # planned: elevation 35.2 deg, distance 0.250 m, 9.5 deg off target
+      - ring: 0                     # fitted on the robot: the 2.85 fit missed the plant axis by 41 mm
         views: 10
         azimuth_deg: [-95, 95]
+        aim: {elevation_deg: 35, distance_m: 0.25}
         joints: {2_Joint: -1.0323, 3_Joint: -0.0629, 4_Joint: 0.4172, 5_Joint: 2.8500, 6_Joint: 0.3338}
         after:                      # crossing back B -> A, then the scan ends at the park pose
           - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # wrist as on the way in, before swinging over the plant

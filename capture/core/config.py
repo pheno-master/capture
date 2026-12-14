@@ -22,12 +22,13 @@ from .views import HemisphereSpec
 # The JetCobot as set up for scanning: arm hanging from the ceiling, camera on the gripper, ROS 2 Humble
 # with MoveIt's demo.launch.py, usb_cam, and start_robot.sh publishing scan_world.
 JETCOBOT_ARM_JOINTS = ("1_Joint", "2_Joint", "3_Joint", "4_Joint", "5_Joint", "6_Joint")
-# Hard joint limits (rad), inside the robot model's (+-3.05 / +-1.57) with a safety margin. The 5_Joint
-# firmware silently drops trajectory points near 3.0 rad (the arm stood still on side B), so it is kept
-# at +-2.85 (163 deg, below the servo's +-165 deg spec). 6_Joint (wrist roll) is kept at 0..1.5: turning
-# it to -1.4 pulled the camera cable out. Every planned step is checked against these before the arm moves.
+# Hard joint limits (rad), inside the robot model's (+-3.05 / +-1.57) with a safety margin. 6_Joint
+# (wrist roll) is kept at 0..1.5: turning it to -1.4 pulled the camera cable out. 5_Joint: side B
+# needs it near 3.0 to aim within 20 mm. Side B once stood still with 5_Joint at 2.9967-3.0, while the
+# Yahboom app service was also holding the serial port; if it happens again the scan stops at the first
+# unchanged image (CaptureSettings.min_image_change). Every planned step is checked against these.
 JETCOBOT_JOINT_LIMITS = {"1_Joint": (-3.0, 3.0), "2_Joint": (-1.5, 1.5), "3_Joint": (-1.5, 1.5),
-                         "4_Joint": (-1.5, 1.5), "5_Joint": (-2.85, 2.85), "6_Joint": (0.0, 1.5)}
+                         "4_Joint": (-1.5, 1.5), "5_Joint": (-3.0, 3.0), "6_Joint": (0.0, 1.5)}
 # Joints whose bend direction (sign) an aim search keeps from its starting pose, so the elbow is never
 # flipped over by a search; flips happen only where the config's waypoints put them.
 JETCOBOT_KEEP_BEND = ("3_Joint",)

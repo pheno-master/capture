@@ -170,3 +170,13 @@ def test_resolve_skips_poses_that_collide_and_searches_further():
     with pytest.raises(ValueError, match="jiazhua_Link"):
         resolve_sweep_path(p, _folded_fk(), CENTER, "b", bounds, global_samples=300,
                            valid=lambda j: (False, "collision: jiazhua_Link <-> plant"))
+
+
+def test_given_poses_must_look_at_the_plant_too():
+    from capture.core.sweep_paths import MAX_AXIS_MISS_M
+
+    assert MAX_AXIS_MISS_M == 0.025
+    off = {**A0, "w": 0.15}  # line of sight tilted: misses the plant axis by more than 20 mm
+    with pytest.raises(ValueError, match="as given"):
+        resolve_sweep_path(SweepPathSettings(0, off), _ring_fk(), CENTER, "b", BOUNDS)
+    assert resolve_sweep_path(SweepPathSettings(0, A0), _ring_fk(), CENTER, "b", BOUNDS).report.axis_miss_m < 0.001
