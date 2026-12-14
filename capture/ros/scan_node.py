@@ -73,6 +73,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--global", dest="global_search", action="store_true",
                    help="with --auto-aim: search the whole joint range instead of refining near the start pose")
     p.add_argument("--samples", type=int, default=3000, help="with --auto-aim --global: random samples to try")
+    p.add_argument("--try-limits", metavar="JOINT=LO:HI,...",
+                   help="with --auto-aim: search with these limits instead of the hard limits from code, to see "
+                        "whether wider limits would help (e.g. 6_Joint=-1.5:1.5). Only for the search: scans "
+                        "keep the hard limits, and --apply is refused")
     p.add_argument("--plan-route", action="store_true",
                    help="plan the scan route with the plant obstacle and print it (the arm does not move)")
     return p.parse_args(argv)
@@ -339,7 +343,7 @@ def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, sta
     route = _plan_configured_route(node, cfg, T_ee_cam, start, fk)
     if cfg.ros.arm_joints:
         bounds = joint_search_bounds(node, cfg, list(cfg.ros.arm_joints), margin=0.0)
-        bad = limit_violations([s.joints for s in route.steps], bounds)
+        bad = limit_violations([s.joints for s in route.steps], bounds, start=route.start)
         if bad:
             lines = "\n".join(f"  step {i}: {j} = {v:+.4f} rad, allowed {bounds[j][0]:+.4f} .. {bounds[j][1]:+.4f}"
                                for i, j, v in bad)
@@ -535,9 +539,25 @@ def print_aim_result(cfg: ScanConfig, result, center) -> None:
     print(f"  joints: {others}")
 
 
+def parse_try_limits(text: str | None) -> dict[str, tuple[float, float]]:
+    """'6_Joint=-1.5:1.5,4_Joint=-1.57:1.57' -> {joint: (lo, hi)}."""
+    limits: dict[str, tuple[float, float]] = {}
+    for part in filter(None, (t.strip() for t in (text or "").split(","))):
+        try:
+            name, rng = part.split("=")
+            lo, hi = (float(v) for v in rng.split(":"))
+        except ValueError:
+            raise ValueError(f"--try-limits: expected JOINT=LO:HI, got {part!r}") from None
+        if not lo < hi:
+            raise ValueError(f"--try-limits: {name} needs LO < HI")
+        limits[name.strip()] = (lo, hi)
+    return limits
+
+
 def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | None, apply: bool,
                  target: AimTarget | None = None, vary: list[str] | None = None,
-                 global_search: bool = False, samples: int = 3000) -> None:
+                 global_search: bool = False, samples: int = 3000,
+                 try_limits: dict[str, tuple[float, float]] | None = None) -> None:
     """--auto-aim: joints that aim the camera at views.center (optionally from
     a target position), via forward kinematics only."""
 
@@ -570,6 +590,15 @@ def run_auto_aim(node: Node, cfg: ScanConfig, from_joints: dict[str, float] | No
                                               ("distance", target.distance_m)) if v is not None]
         print(f"target: {', '.join(wanted)}")
     bounds = joint_search_bounds(node, cfg, vary)
+    if try_limits:
+        if apply:
+            raise ValueError("--try-limits is only for searching: --apply would move outside the hard limits")
+        unknown = set(try_limits) - set(vary)
+        if unknown:
+            raise ValueError(f"--try-limits: joint(s) not searched: {sorted(unknown)}")
+        bounds = {**bounds, **try_limits}
+        print("TRYING wider limits (search only): " + ", ".join(f"{j} [{lo:+.2f}, {hi:+.2f}]"
+                                                              for j, (lo, hi) in try_limits.items()))
     if global_search:
         print(f"global search over {', '.join(vary)}, {samples} samples; this can take a few minutes ...", flush=True)
         t0 = clock.now()
@@ -736,7 +765,7 @@ def main(argv: list[str] | None = None) -> None:
         elif args.auto_aim:
             run_auto_aim(node, cfg, parse_joint_assignments(args.from_joints) if args.from_joints else None, args.apply,
                          parse_target(args.target), args.vary.split(",") if args.vary else None,
-                         args.global_search, args.samples)
+                         args.global_search, args.samples, parse_try_limits(args.try_limits))
         elif args.aim:
             show_aim(node, cfg)
         elif args.plan_route:
