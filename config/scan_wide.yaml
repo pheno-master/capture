@@ -1,11 +1,10 @@
-# Wide scan: two rings and a cap of views from above, with the arm hanging from the ceiling.
+# Wide scan: two rings, with the arm hanging from the ceiling.
 #
-#   ring 0: low and wide   (asked: 30 deg elevation, 0.25 m from the plant centre)
-#   ring 1: higher         (asked: 50 deg, 0.25 m)
-#   ring 2: cap from above (asked: 70 deg, 0.15 m; 4 views, side A only)
+#   ring 0: low and wide (asked: 35 deg elevation, 0.25 m from the plant centre)
+#   ring 1: higher       (asked: 50 deg, 0.25 m)
 #
 # Sequence (one crossing over the plant in each direction):
-#   park -> A0 -> A1 -> cap -> crossing -> B1 -> B0 -> crossing back -> park
+#   park -> A0 -> A1 -> crossing -> B1 -> B0 -> crossing back -> park
 #
 # Each ring is two half-rings. Within a half-ring only 1_Joint turns, which carries the camera
 # around the plant at a fixed elevation and distance.
@@ -13,9 +12,11 @@
 #   side B: the mirrored side (2_Joint < 0, wrist turned ~163 deg), covers -95..95 deg
 # The two sides overlap by 10 deg at each seam.
 #
-# The cap is not taken from straight above the plant: a camera on the 1_Joint axis would only
-# spin in place, giving images from one point (no depth). At 65 deg it sits beside the axis, so
-# turning 1_Joint moves it around the plant and the cap views see the canopy from different places.
+# No views from above: the arm cannot aim the camera at the plant from higher than about 50 deg.
+# Asked for 70 deg at 0.25 m it reached 48.2 deg; asked for 65 deg at 0.18 m, 53.2 deg at 0.13 m
+# (2 cm above the plant cylinder). With the arm hanging from the ceiling and the camera mounted
+# sideways on the gripper, the wrist runs out of range before the camera looks steeply down.
+# Ring 1 is the view from above, at a slant from all sides.
 #
 # Every pose is fitted on the robot by --plan-route (aim:), starting from the matching pose of
 # scan.yaml, inside the hard joint limits (set in code), keeping the elbow bent as in the given
@@ -28,14 +29,14 @@
 
 output_root: /home/jetson/scans
 plant_id: plant01
-notes: "arm upside-down; wide scan: 2 rings x 2 half-rings + 4 views from above"
+notes: "arm upside-down; wide scan: 2 rings x 2 half-rings"
 
 views:                              # here only the plant centre is used (and stored in the metadata)
   center: [0.0, 0.0, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
   radius: 0.25
-  elevations_deg: [30, 50, 65]
-  radii: [0.25, 0.25, 0.15]
-  views_per_ring: [20, 14, 4]
+  elevations_deg: [35, 50]
+  radii: [0.25, 0.25]
+  views_per_ring: [20, 14]
   azimuth_range_deg: [0, 360]
   up: [0, 0, 1]
 
@@ -46,8 +47,8 @@ motion:
   base_sweep:
     transit_via_park: false         # sides are switched once, through the crossing waypoints below
     paths:
-      # The elbow is bent one way (3_Joint <= 0) for A0, B1 and B0, the other way (3_Joint > 0) for A1
-      # and the cap, which need it to get that high. Both flips happen with the upper arm out flat at the
+      # The elbow is bent one way (3_Joint <= 0) for A0, B1 and B0, the other way (3_Joint > 0) for A1,
+      # which needs it to get that high. Both flips happen with the upper arm out flat at the
       # top (2_Joint = 1.5), where the straightened forearm is far from the plant.
       # ---------------------------------------------------------------- side A
       - ring: 0                     # low and wide; starts from scan.yaml's A0
@@ -62,11 +63,6 @@ motion:
         joints: {2_Joint: 0.3796, 3_Joint: 1.4655, 4_Joint: -0.9498, 5_Joint: 0.3116, 6_Joint: 1.4996}
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A1
-      - ring: 2                     # cap from above: 4 views spread over 240 deg, same arm configuration as A1
-        views: 4
-        azimuth_deg: [60, 300]
-        aim: {elevation_deg: 65, distance_m: 0.15}
-        joints: {2_Joint: 0.1828, 3_Joint: 1.4756, 4_Joint: -0.7675, 5_Joint: 0.3439, 6_Joint: 1.4964}
       # ---------------------------------------------------------------- side B
       - ring: 1                     # higher; starts from scan.yaml's B2
         views: 7

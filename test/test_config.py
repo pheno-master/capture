@@ -57,19 +57,18 @@ def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(any_scan_c
     assert route.capture_count() == sum(p.views for p in cfg.motion.base_sweep.paths)
 
 
-def test_wide_config_two_rings_all_round_plus_a_cap_from_above():
+def test_wide_config_two_rings_all_round_the_low_one_wider():
     from pathlib import Path
 
     paths = load_config(Path(__file__).resolve().parents[1] / "config" / "scan_wide.yaml").motion.base_sweep.paths
+    assert sorted(p.ring for p in paths) == [0, 0, 1, 1]  # no cap: the arm cannot aim from above ~50 deg
     for ring in (0, 1):
         sides = sorted(tuple(p.azimuth_deg) for p in paths if p.ring == ring)
         assert sides == [(-95, 95), (85, 275)]
-    cap = [p for p in paths if p.ring == 2]
-    assert len(cap) == 1 and cap[0].views == 4 and cap[0].aim.elevation_deg == 70
-    assert sum(p.views for p in paths) == 38
-    low = [p for p in paths if p.ring == 0]
-    assert all(p.aim.elevation_deg == 30 and p.aim.distance_m == 0.26 for p in low)
-
+    low = [p.aim.elevation_deg for p in paths if p.ring == 0 and p.aim.elevation_deg is not None]
+    high = [p.aim.elevation_deg for p in paths if p.ring == 1 and p.aim.elevation_deg is not None]
+    assert not low or not high or max(low) < min(high)  # while still fitted (aim:), ring 0 is the lower one
+    assert sum(p.views for p in paths) == 34
 
 def test_unknown_key_is_rejected():
     data = {"output_root": "/tmp", "plant_id": "p", "views": {"center": [0, 0, 0], "radius": 0.3, "radiuss": 1}}
