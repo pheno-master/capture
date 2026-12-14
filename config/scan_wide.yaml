@@ -53,7 +53,7 @@ motion:
       - ring: 0                     # low and wide; starts from scan.yaml's A0
         views: 10
         azimuth_deg: [85, 275]
-        aim: {elevation_deg: 30, distance_m: 0.25}
+        aim: {elevation_deg: 35, distance_m: 0.25}
         joints: {2_Joint: 1.1985, 3_Joint: -0.4029, 4_Joint: -0.1984, 5_Joint: 0.3012, 6_Joint: 0.7999}
       - ring: 1                     # higher; elbow bent the other way; starts from scan.yaml's A2
         views: 7
@@ -81,7 +81,7 @@ motion:
       - ring: 0                     # low and wide; starts from scan.yaml's B0
         views: 10
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 30, distance_m: 0.25}
+        aim: {elevation_deg: 35, distance_m: 0.25}
         joints: {2_Joint: -0.9936, 3_Joint: -0.0004, 4_Joint: 0.4127, 5_Joint: 2.8500, 6_Joint: 0.5153}
         after:                      # crossing back B -> A, then the scan ends at the park pose
           - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # wrist as on the way in, before swinging over the plant
