@@ -53,14 +53,29 @@ def narrow_bounds(bounds: Mapping[str, tuple[float, float]],
     return out
 
 
+# Joint values are checked against the hard limits at two decimals: 1.5038 counts as 1.50 and is
+# allowed, 1.5050 counts as 1.51 and is not (the servos settle a few thousandths past a target).
+LIMIT_DECIMALS = 2
+
+
+def within(value: float, lo: float, hi: float, decimals: int = LIMIT_DECIMALS) -> bool:
+    """`value` rounded to `decimals` lies in [lo, hi] (rounded the same way)."""
+    v = round(value, decimals)
+    return round(lo, decimals) <= v <= round(hi, decimals)
+
+
 def limit_violations(steps: Sequence[Mapping[str, float]], bounds: Mapping[str, tuple[float, float]],
-                     tolerance: float = 1e-4) -> list[tuple[int, str, float]]:
-    """(step index, joint, value) for every joint value outside its bounds.
+                     start: Mapping[str, float] | None = None) -> list[tuple[int, str, float]]:
+    """(step index, joint, value) for every joint value outside its bounds, at two decimals.
     A servo drops a whole command that has one joint out of range, so the
-    real arm then stays where it is while the planner thinks it moved."""
+    real arm then stays where it is while the planner thinks it moved.
+    Values equal to `start` (where the arm already is, e.g. a joint that a
+    split move has not turned yet) are not new targets and are not judged."""
     out = []
     for i, joints in enumerate(steps):
         for j, v in joints.items():
-            if j in bounds and not bounds[j][0] - tolerance <= v <= bounds[j][1] + tolerance:
+            if start is not None and j in start and abs(v - start[j]) <= 1e-9:
+                continue
+            if j in bounds and not within(v, *bounds[j]):
                 out.append((i, j, float(v)))
     return out

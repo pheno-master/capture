@@ -214,3 +214,25 @@ def test_route_splits_transits_but_not_the_sweep_along_a_path():
         moved = {i for i, g in enumerate(GROUPS) if any(abs(step.joints[j] - prev[j]) > 1e-9 for j in g)}
         assert len(moved) <= 1, (step, moved)
         prev = step.joints
+
+
+def test_joints_still_where_the_arm_stands_are_not_judged():
+    from capture.core.limits import limit_violations
+
+    bounds = {"2_Joint": (-1.5, 1.5)}
+    start = {"1_Joint": 0.0, "2_Joint": 1.5038}  # the servo settled 0.2 deg past the park value
+    steps = [{"1_Joint": 1.2, "2_Joint": 1.5038},  # split move: base first, shoulder not turned yet
+             {"1_Joint": 1.2, "2_Joint": 1.0678},
+             {"1_Joint": 1.2, "2_Joint": 1.52}]    # a real new target outside the limits
+    assert limit_violations(steps, bounds, start=start) == [(2, "2_Joint", 1.52)]
+    assert limit_violations(steps, bounds) == [(2, "2_Joint", 1.52)]  # 1.5038 counts as 1.50: allowed anyway
+
+
+def test_limits_are_checked_at_two_decimals():
+    from capture.core.limits import limit_violations, within
+
+    assert within(1.5038, -1.5, 1.5) and within(-1.5049, -1.5, 1.5) and within(3.0040, -3.0, 3.0)
+    assert not within(1.5051, -1.5, 1.5) and not within(3.0060, -3.0, 3.0) and not within(-0.0060, 0.0, 1.5)
+    steps = [{"5_Joint": 3.0049, "6_Joint": 1.5049}, {"5_Joint": 3.0100, "6_Joint": 1.51}]
+    bounds = {"5_Joint": (-3.0, 3.0), "6_Joint": (0.0, 1.5)}
+    assert limit_violations(steps, bounds) == [(1, "5_Joint", 3.01), (1, "6_Joint", 1.51)]
