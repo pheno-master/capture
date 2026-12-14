@@ -2,7 +2,7 @@
 #
 #   ring 0: low and wide   (asked: 30 deg elevation, 0.25 m from the plant centre)
 #   ring 1: higher         (asked: 50 deg, 0.25 m)
-#   ring 2: cap from above (asked: 70 deg, 0.25 m; 4 views, side A only)
+#   ring 2: cap from above (asked: 70 deg, 0.20 m; 4 views, side A only)
 #
 # Sequence (one crossing over the plant in each direction):
 #   park -> A0 -> A1 -> cap -> crossing -> B1 -> B0 -> crossing back -> park
@@ -33,8 +33,8 @@ notes: "arm upside-down; wide scan: 2 rings x 2 half-rings + 4 views from above"
 views:                              # here only the plant centre is used (and stored in the metadata)
   center: [0.0, 0.0, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
   radius: 0.25
-  elevations_deg: [30, 50, 70]
-  radii: [0.25, 0.25, 0.25]
+  elevations_deg: [30, 50, 65]
+  radii: [0.25, 0.25, 0.20]
   views_per_ring: [20, 14, 4]
   azimuth_range_deg: [0, 360]
   up: [0, 0, 1]
@@ -54,18 +54,18 @@ motion:
         views: 10
         azimuth_deg: [85, 275]
         aim: {elevation_deg: 35, distance_m: 0.25}
-        joints: {2_Joint: 1.1985, 3_Joint: -0.4029, 4_Joint: -0.1984, 5_Joint: 0.3012, 6_Joint: 0.7999}
+        joints: {2_Joint: 1.0678, 3_Joint: -0.0263, 4_Joint: -0.3600, 5_Joint: 0.2996, 6_Joint: 1.0436}
       - ring: 1                     # higher; elbow bent the other way; starts from scan.yaml's A2
         views: 7
         azimuth_deg: [85, 275]
         aim: {elevation_deg: 50, distance_m: 0.25}
-        joints: {2_Joint: 0.1828, 3_Joint: 1.4756, 4_Joint: -0.7675, 5_Joint: 0.3439, 6_Joint: 1.4964}
+        joints: {2_Joint: 0.3796, 3_Joint: 1.4655, 4_Joint: -0.9498, 5_Joint: 0.3116, 6_Joint: 1.4996}
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A1
       - ring: 2                     # cap from above: 4 views spread over 240 deg, same arm configuration as A1
         views: 4
         azimuth_deg: [60, 300]
-        aim: {elevation_deg: 70, distance_m: 0.25}
+        aim: {elevation_deg: 65, distance_m: 0.20}
         joints: {2_Joint: 0.1828, 3_Joint: 1.4756, 4_Joint: -0.7675, 5_Joint: 0.3439, 6_Joint: 1.4964}
       # ---------------------------------------------------------------- side B
       - ring: 1                     # higher; starts from scan.yaml's B2
