@@ -67,7 +67,7 @@ def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(any_scan_c
     assert route.capture_count() == sum(p.views for p in cfg.motion.base_sweep.paths)
 
 
-def test_wide_config_side_a_at_full_range():
+def test_wide_config_side_a_at_full_range_side_b_fills_the_gap():
     import math
     from pathlib import Path
 
@@ -75,13 +75,19 @@ def test_wide_config_side_a_at_full_range():
 
     cfg = load_config(Path(__file__).resolve().parents[1] / "config" / "scan_wide.yaml")
     paths = cfg.motion.base_sweep.paths
-    assert sorted(p.ring for p in paths) == [0, 1] and all(p.joints["2_Joint"] > 0 for p in paths)  # side A
+    side_a = [p for p in paths if p.joints["2_Joint"] > 0]
+    side_b = [p for p in paths if p.joints["2_Joint"] < 0]
+    assert sorted(p.ring for p in side_a) == sorted(p.ring for p in side_b) == [0, 1]
+    assert not any(p.gap_fill for p in side_a) and all(p.gap_fill for p in side_b)
     base_span = 2 * math.degrees(JETCOBOT_JOINT_LIMITS["1_Joint"][1])
-    for p in paths:
-        assert 325 <= p.azimuth_deg[1] - p.azimuth_deg[0] < base_span  # nearly all round, inside the base limit
-    assert sum(p.views for p in paths) == 34
-    waypoints = [w for p in paths for w in (*p.before, *p.after)]
-    assert all(w.get("2_Joint", 1.0) > 0 for w in waypoints)  # never crosses over the plant
+    for ring in (0, 1):
+        (a,) = [p for p in side_a if p.ring == ring]
+        (b,) = [p for p in side_b if p.ring == ring]
+        assert 325 <= a.azimuth_deg[1] - a.azimuth_deg[0] < base_span  # side A: nearly all round
+        gap = (a.azimuth_deg[1], a.azimuth_deg[0] + 360)
+        assert b.azimuth_deg[0] < gap[0] and b.azimuth_deg[1] > gap[1]  # side B covers the gap, with overlap
+        assert b.views <= 3
+    assert sum(p.views for p in paths) == 40
 
 def test_unknown_key_is_rejected():
     data = {"output_root": "/tmp", "plant_id": "p", "views": {"center": [0, 0, 0], "radius": 0.3, "radiuss": 1}}

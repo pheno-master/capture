@@ -28,12 +28,17 @@ from .route import SweepPath
 
 Fk = Callable[[Mapping[str, float]], "np.ndarray | None"]
 
-# Every path's pose (aimed or given) must look at the plant this well. The axis miss is the limit
-# that matters: a line of sight passing more than 20 mm beside the plant axis gives images too
-# off-centre to be usable.
+# Every path's pose (aimed or given) must look at the plant this well. The axis miss is usually the
+# limit that matters: a line of sight passing more than 25 mm beside the plant axis gives images too
+# off-centre to be usable. (At 0.25 m, 25 mm is about 5.7 deg, so it is stricter than the angle.)
 MAX_OFF_TARGET_DEG = 10.0
 MAX_AXIS_MISS_M = 0.025  # how close the line of sight must pass the plant axis
 MAX_POSITION_ERROR = 3.0  # degrees of elevation (or cm of distance) from the requested position
+# Paths marked gap_fill (side B filling the gap side A's sweeps leave) cannot aim within the limits
+# above: pymycobot stops the wrist at 165 deg, so side B's best pose misses the plant axis by ~56 mm.
+# Their views are allowed this much and marked as off-centre in the scan data.
+MAX_OFF_TARGET_GAP_DEG = 15.0
+MAX_AXIS_MISS_GAP_M = 0.060
 
 
 @dataclass(frozen=True)
@@ -73,11 +78,15 @@ def sweep_range_for_azimuths(fk: Fk, template: Mapping[str, float], sweep_joint:
     return float(np.radians(centre - half)), float(np.radians(centre + half))
 
 
-def aim_shortfall(r: AimReport, elevation_deg: float | None, distance_m: float | None) -> str | None:
-    """Why an aimed pose is not good enough, or None if it is."""
+def aim_shortfall(r: AimReport, elevation_deg: float | None, distance_m: float | None,
+                  gap_fill: bool = False) -> str | None:
+    """Why an aimed pose is not good enough, or None if it is. Gap-filling
+    paths have their own, looser aiming limits."""
+    max_off, max_miss = (MAX_OFF_TARGET_GAP_DEG, MAX_AXIS_MISS_GAP_M) if gap_fill else (MAX_OFF_TARGET_DEG,
+                                                                                        MAX_AXIS_MISS_M)
     position_error = max(abs(r.elevation_deg - elevation_deg) if elevation_deg is not None else 0.0,
                          100 * abs(r.radius_m - distance_m) if distance_m is not None else 0.0)
-    if r.off_target_deg > MAX_OFF_TARGET_DEG or r.axis_miss_m > MAX_AXIS_MISS_M or position_error > MAX_POSITION_ERROR:
+    if r.off_target_deg > max_off or r.axis_miss_m > max_miss or position_error > MAX_POSITION_ERROR:
         return (f"elevation {r.elevation_deg:.1f} deg, distance {r.radius_m:.3f} m, {r.off_target_deg:.1f} deg "
                 f"off target, axis miss {1000 * r.axis_miss_m:.0f} mm")
     return None
@@ -120,18 +129,19 @@ def resolve_sweep_path(p: SweepPathSettings, fk: Fk, center: Sequence[float], sw
     report = aim_report(T, center)
     aimed = p.aim.elevation_deg is not None or p.aim.distance_m is not None
     if not aimed:
-        short = aim_shortfall(report, None, None)
+        short = aim_shortfall(report, None, None, p.gap_fill)
         if short:
+            max_off, max_miss = ((MAX_OFF_TARGET_GAP_DEG, MAX_AXIS_MISS_GAP_M) if p.gap_fill
+                                 else (MAX_OFF_TARGET_DEG, MAX_AXIS_MISS_M))
             raise ValueError(f"ring {p.ring} (joints as given) does not look at the plant well enough: {short} "
-                             f"(allowed: {MAX_OFF_TARGET_DEG:.0f} deg off target, axis miss "
-                             f"{1000 * MAX_AXIS_MISS_M:.0f} mm)")
+                             f"(allowed: {max_off:.0f} deg off target, axis miss {1000 * max_miss:.0f} mm)")
     if aimed:
         target = AimTarget(report.azimuth_deg, p.aim.elevation_deg, p.aim.distance_m)
         vary = [j for j in p.joints if j != sweep_joint]
         search = same_bend_bounds(bounds, template, keep_bend)
 
         def shortfall(r: AutoAimResult) -> str | None:
-            short = aim_shortfall(r.report, p.aim.elevation_deg, p.aim.distance_m)
+            short = aim_shortfall(r.report, p.aim.elevation_deg, p.aim.distance_m, p.gap_fill)
             if short is None and valid is not None:
                 ok, why = valid({**r.joints, sweep_joint: 0.0})
                 short = None if ok else why

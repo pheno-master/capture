@@ -1,41 +1,38 @@
-# Wide scan: two rings, with the arm hanging from the ceiling.
+# Wide scan: side A at its full range, side B filling the gap. Two rings, arm hanging from the ceiling.
 #
-#   ring 0: low and wide (planned: 35-37 deg elevation, 0.25 m from the plant centre)
-#   ring 1: higher       (planned: 48-50 deg, 0.25 m)
+#   ring 0: low and wide (36.9 deg elevation, 0.245 m from the plant centre)
+#   ring 1: higher       (48.4 deg, 0.252 m)
 #
-# Sequence (one crossing over the plant in each direction):
-#   park -> A0 -> A1 -> crossing -> B1 -> B0 -> crossing back -> park
+# Sequence: park -> A ring 0 -> A ring 1 -> crossing -> B gap ring 1 -> B gap ring 0 -> crossing back -> park
 #
-# Each ring is two half-rings. Within a half-ring only 1_Joint turns, which carries the camera
-# around the plant at a fixed elevation and distance.
-#   side A: the arm leans to one side (2_Joint > 0), covers plant directions 85..275 deg
-#   side B: the mirrored side (2_Joint < 0, wrist turned ~163 deg), covers -95..95 deg
-# The two sides overlap by 10 deg at each seam.
+# Side A (2_Joint > 0) aims at the plant within 0-4 mm. Each ring is ONE sweep of 1_Joint (base) to about
+# +-165 deg, just inside its hard limit (+-2.90 rad, set in code, inside pymycobot's +-168 deg): it covers
+# about 330 deg and leaves a gap of about 30 deg.
 #
-# No views from above: the arm cannot aim the camera at the plant from higher than about 50 deg.
-# Asked for 70 deg at 0.25 m it reached 48.2 deg; asked for 65 deg at 0.18 m, 53.2 deg at 0.13 m
-# (2 cm above the plant cylinder). With the arm hanging from the ceiling and the camera mounted
-# sideways on the gripper, the wrist runs out of range before the camera looks steeply down.
-# Ring 1 is the view from above, at a slant from all sides.
+# Side B (the mirrored configuration) fills that gap with 3 views per ring, a few degrees past it on each
+# side. It cannot aim as well: it needs the wrist (5_Joint) near 3.0 rad, pymycobot stops it at 165 deg,
+# and with every other joint searched over its whole range its best pose misses the plant axis by
+# 41-58 mm. These paths are marked gap_fill: they get looser aiming limits (set in code) and their views
+# are listed as "off_centre_views" in the scan's metadata.json, so the reconstruction can use them where
+# nothing else sees that part of the plant, or leave them out.
 #
-# Every pose was fitted on the robot by --plan-route inside the hard joint limits (set in code), aims
-# within 20 mm of the plant axis and is free of collisions with the plant cylinder. Moves between rings
-# and through the crossing go one joint group at a time (set in code): the real arm refused the move
-# into side B when it changed all six joints at once.
+# No views from above: the arm cannot aim at the plant from higher than about 50 deg (asked for 70 deg
+# at 0.25 m it reached 48.2 deg; for 65 deg at 0.18 m, 53.2 deg at 0.13 m, 2 cm above the plant
+# cylinder): with the camera mounted sideways on the gripper, the wrist runs out of range first.
 #
 # The robot setup (frames, topics, joint names and limits) and the capture settings are set in code
 # (RosSettings, CaptureSettings); this file only describes the scan.
 
 output_root: /home/jetson/scans
 plant_id: plant01
-notes: "arm upside-down; wide scan: 2 rings x 2 half-rings"
+notes: "arm upside-down; wide scan: side A at full range, side B filling the gap"
 
 views:                              # here only the plant centre is used (and stored in the metadata)
-  center: [0.00, 0.00, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
+  center: [0.0, 0.0, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
   radius: 0.25
-  elevations_deg: [35, 50]
+  elevations_deg: [37, 48]
   radii: [0.25, 0.25]
-  views_per_ring: [20, 14]
+  views_per_ring: [23, 17]
   azimuth_range_deg: [0, 360]
   up: [0, 0, 1]
 
@@ -46,48 +43,49 @@ motion:
   base_sweep:
     transit_via_park: false         # sides are switched once, through the crossing waypoints below
     paths:
-      # The elbow is bent one way (3_Joint <= 0) for A0, B1 and B0, the other way (3_Joint > 0) for A1,
-      # which needs it to get that high. Both flips happen with the upper arm out flat at the
-      # top (2_Joint = 1.5), where the straightened forearm is far from the plant.
-      # ---------------------------------------------------------------- side A
-      - ring: 0                     # planned: elevation 36.9 deg, distance 0.245 m, 0.0 deg off target
-        views: 10
-        azimuth_deg: [85, 275]
+      # Ring 0 on side A has the elbow bent one way (3_Joint <= 0), ring 1 on side A the other way (3_Joint > 0),
+      # which it needs to get that high; side B bends it the first way again. All flips happen with the upper
+      # arm out flat at the top (2_Joint = 1.5), where the straightened forearm is far from the plant. Moves
+      # between paths go one joint group at a time (set in code).
+      # ---------------------------------------------------------------- side A: full range
+      - ring: 0                     # planned: elevation 36.9 deg, distance 0.245 m, 0.0 deg off target, axis miss 0 mm
+        views: 20                   # base -164.7 .. +165.3 deg (about 17.4 deg apart)
+        azimuth_deg: [-7, 323]
         joints: {2_Joint: 1.0678, 3_Joint: -0.0263, 4_Joint: -0.3599, 5_Joint: 0.2997, 6_Joint: 1.0436}
-      - ring: 1                     # planned: elevation 48.4 deg, distance 0.252 m, 0.0 deg off target
-        views: 7                    # elbow bent the other way (3_Joint > 0)
-        azimuth_deg: [85, 275]
+      - ring: 1                     # planned: elevation 48.4 deg, distance 0.252 m, 0.0 deg off target, axis miss 0 mm
+        views: 14                   # elbow bent the other way; base -165.3 .. +165.7 deg (about 25.5 deg apart)
+        azimuth_deg: [-13, 318]
         joints: {2_Joint: 0.3851, 3_Joint: 1.4998, 4_Joint: -0.9806, 5_Joint: 0.3083, 6_Joint: 1.4986}
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
-          - {2_Joint: 1.50, 3_Joint: 0.00}                 # straighten the forearm outward, then MoveIt lowers into A1
-      # ---------------------------------------------------------------- side B
-      - ring: 1                     # refitted: 5_Joint must stay within +-2.85 (pymycobot rejects beyond 2.88)
-        views: 7
-        azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 50, distance_m: 0.25}
-        joints: {2_Joint: -0.3938, 3_Joint: -1.4514, 4_Joint: 0.9708, 5_Joint: 3.0000, 6_Joint: 1.3557}
+          - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into ring 1
+      # ---------------------------------------------------------------- side B: the gap only
+      - ring: 1                     # gap fill: elevation 50.0 deg, distance 0.250 m, 14.1 deg off target, axis miss 58 mm
+        views: 3                    # ring 1's gap is 318..347 deg
+        azimuth_deg: [315, 350]
+        gap_fill: true
+        joints: {2_Joint: -0.3663, 3_Joint: -1.4005, 4_Joint: 0.8862, 5_Joint: 2.8500, 6_Joint: 1.4787}
         before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
-          - {2_Joint: 1.50, 3_Joint: 0.00}                 # back up: upper arm out flat, forearm straight outward
-          - {4_Joint: -0.30, 5_Joint: 0.20, 6_Joint: 0.00}   # wrist to the park orientation first: with A1's wrist the
+          - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
+          - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist to the park orientation first: with ring 1's wrist the
                                                           # folded elbow puts the gripper into the arm's base links
           - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
-          - {2_Joint: 0.00, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
-          - {4_Joint: 0.00, 5_Joint: 2.85, 6_Joint: 0.90}   # turn the wrist to side B, then down into B1
-      - ring: 0                     # refitted: 5_Joint must stay within +-2.85
-        views: 10
-        azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 35, distance_m: 0.25}
-        joints: {2_Joint: -1.0922, 3_Joint: -0.0000, 4_Joint: 0.4454, 5_Joint: 2.9902, 6_Joint: 0.4760}
+          - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
+          - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # turn the wrist to side B, then down into the gap views
+      - ring: 0                     # gap fill: elevation 35.2 deg, distance 0.250 m, 9.5 deg off target, axis miss 41 mm
+        views: 3                    # ring 0's gap is 323..353 deg
+        azimuth_deg: [320, 356]
+        gap_fill: true
+        joints: {2_Joint: -1.0323, 3_Joint: -0.0629, 4_Joint: 0.4172, 5_Joint: 2.8500, 6_Joint: 0.3338}
         after:                      # crossing back B -> A, then the scan ends at the park pose
-          - {4_Joint: 0.00, 5_Joint: 2.85, 6_Joint: 0.90}   # wrist as on the way in, before swinging over the plant
-          - {2_Joint: 0.00, 3_Joint: -1.50}                # fold the elbow and come up over the plant (same pose as on the way in)
-          - {4_Joint: -0.30, 5_Joint: 0.20, 6_Joint: 0.00}   # wrist back to the park orientation
+          - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # wrist as on the way in, before swinging over the plant
+          - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant (same pose as on the way in)
+          - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist back to the park orientation
           - {2_Joint: 1.50, 3_Joint: -1.50}               # swing up to side A still folded
           - {2_Joint: 1.50, 3_Joint: -1.05}               # retract on side A
 
 obstacle:                           # the plant in MoveIt: every move, waypoints included, goes around it
   enabled: true                     # wider than in scan.yaml (0.12 m): keeps the arm further from the plant
-  center: [0.00, 0.00, -0.585]        # cylinder centre in scan_world: the top is at -0.42
+  center: [0.0, 0.0, -0.585]        # cylinder centre in scan_world: the top is at -0.42
   radius: 0.20
   height: 0.30
   planning_frame: base_link         # robot model link the obstacle is stored relative to
@@ -96,9 +94,9 @@ park:
   enabled: true
   wait_for_enter: true
   joints:
-    1_Joint: 0.00
-    2_Joint: 1.50
+    1_Joint: 0.0
+    2_Joint: 1.5
     3_Joint: -0.25
-    4_Joint: -0.30
+    4_Joint: -0.3
     5_Joint: 1.57
     6_Joint: 0.45

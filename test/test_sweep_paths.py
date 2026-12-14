@@ -176,7 +176,7 @@ def test_given_poses_must_look_at_the_plant_too():
     from capture.core.sweep_paths import MAX_AXIS_MISS_M
 
     assert MAX_AXIS_MISS_M == 0.025
-    off = {**A0, "w": 0.15}  # line of sight tilted: misses the plant axis by more than 20 mm
+    off = {**A0, "w": 0.15}  # line of sight tilted: misses the plant axis by more than 25 mm
     with pytest.raises(ValueError, match="as given"):
         resolve_sweep_path(SweepPathSettings(0, off), _ring_fk(), CENTER, "b", BOUNDS)
     assert resolve_sweep_path(SweepPathSettings(0, A0), _ring_fk(), CENTER, "b", BOUNDS).report.axis_miss_m < 0.001
@@ -251,3 +251,15 @@ def test_the_tightest_limit_wins_and_is_named():
     assert bounds["7_Joint"] == (-1.0, 1.0) and source["7_Joint"] == "fallback"
     _, mixed = combine_limits(["6_Joint"], model, hard, {"6_Joint": (0.0, 2.0)}, 1.0, margin=0.0)
     assert mixed["6_Joint"] == "cable / model"  # lower end from the cable, upper end from the model
+
+
+def test_gap_fill_paths_get_the_looser_aiming_limits_and_only_they_do():
+    from capture.core.aim import AimReport
+    from capture.core.sweep_paths import MAX_AXIS_MISS_GAP_M, MAX_AXIS_MISS_M, aim_shortfall
+
+    side_b = AimReport(3.9, 50.0, 0.25, 14.1, 0.058, -0.47)  # side B's best: 58 mm, 14.1 deg
+    assert MAX_AXIS_MISS_M < 0.058 <= MAX_AXIS_MISS_GAP_M
+    assert aim_shortfall(side_b, 50, 0.25) is not None  # a normal path refuses it
+    assert aim_shortfall(side_b, 50, 0.25, gap_fill=True) is None  # a gap-filling path takes it
+    worse = AimReport(3.9, 50.0, 0.25, 20.0, 0.08, -0.47)
+    assert aim_shortfall(worse, 50, 0.25, gap_fill=True) is not None  # but not anything

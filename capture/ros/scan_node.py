@@ -697,9 +697,15 @@ def run_scan(node: Node, cfg: ScanConfig) -> Path:
         out_dir = Path(cfg.output_root) / scan_dir_name(cfg.plant_id, created)
         writer = DatasetWriter(out_dir, intrinsics, Cv2ImageWriter(), metadata=scan_metadata(cfg, created))
         if route is not None:  # failure indices in the summary refer to "order" here
+            gap_paths = {i for i, p in enumerate(cfg.motion.base_sweep.paths) if p.gap_fill} \
+                if cfg.motion.route == "base_sweep" else set()
             writer.add_metadata("route", [{"order": i, "view_index": s.view_index, "ring": s.ring,
-                                           "path": s.path, "capture": s.capture}
+                                           "path": s.path, "capture": s.capture,
+                                           "off_centre": s.capture and s.path in gap_paths}
                                           for i, s in enumerate(route.steps)])
+            # views from gap-filling paths: aimed less well (up to MAX_AXIS_MISS_GAP_M beside the plant axis)
+            writer.add_metadata("off_centre_views", [s.view_index for s in route.steps
+                                                     if s.capture and s.path in gap_paths])
             writer.add_metadata("unreachable_views", list(route.unreachable))
 
         capturer = FrameCapturer(images, poses, joints, clock, cfg.capture)

@@ -103,6 +103,9 @@ class SweepPathSettings:
     # Each lists only the joints it changes (radians); the others keep their values.
     before: tuple[Mapping[str, float], ...] = ()
     after: tuple[Mapping[str, float], ...] = ()
+    # Fills a gap the other paths leave and cannot aim as well (side B: its wrist stops at 165 deg): its
+    # views get looser aiming limits (set in code) and are marked as off-centre in the scan data.
+    gap_fill: bool = False
 
     def __post_init__(self) -> None:
         if not self.min_deg < self.max_deg:
