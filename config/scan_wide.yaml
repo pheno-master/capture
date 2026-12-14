@@ -1,7 +1,7 @@
 # Wide scan: two rings, with the arm hanging from the ceiling.
 #
-#   ring 0: low and wide (asked: 35 deg elevation, 0.25 m from the plant centre)
-#   ring 1: higher       (asked: 50 deg, 0.25 m)
+#   ring 0: low and wide (planned: 35-37 deg elevation, 0.25 m from the plant centre)
+#   ring 1: higher       (planned: 48-50 deg, 0.25 m)
 #
 # Sequence (one crossing over the plant in each direction):
 #   park -> A0 -> A1 -> crossing -> B1 -> B0 -> crossing back -> park
@@ -51,34 +51,32 @@ motion:
       # which needs it to get that high. Both flips happen with the upper arm out flat at the
       # top (2_Joint = 1.5), where the straightened forearm is far from the plant.
       # ---------------------------------------------------------------- side A
-      - ring: 0                     # low and wide; starts from scan.yaml's A0
+      - ring: 0                     # planned: elevation 36.9 deg, distance 0.245 m, 0.0 deg off target
         views: 10
         azimuth_deg: [85, 275]
-        aim: {elevation_deg: 35, distance_m: 0.25}
-        joints: {2_Joint: 1.0678, 3_Joint: -0.0263, 4_Joint: -0.3600, 5_Joint: 0.2996, 6_Joint: 1.0436}
-      - ring: 1                     # higher; elbow bent the other way; starts from scan.yaml's A2
-        views: 7
+        joints: {2_Joint: 1.0678, 3_Joint: -0.0263, 4_Joint: -0.3599, 5_Joint: 0.2997, 6_Joint: 1.0436}
+      - ring: 1                     # planned: elevation 48.4 deg, distance 0.252 m, 0.0 deg off target
+        views: 7                    # elbow bent the other way (3_Joint > 0)
         azimuth_deg: [85, 275]
-        aim: {elevation_deg: 50, distance_m: 0.25}
-        joints: {2_Joint: 0.3796, 3_Joint: 1.4655, 4_Joint: -0.9498, 5_Joint: 0.3116, 6_Joint: 1.4996}
+        joints: {2_Joint: 0.3851, 3_Joint: 1.4998, 4_Joint: -0.9806, 5_Joint: 0.3083, 6_Joint: 1.4986}
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into A1
       # ---------------------------------------------------------------- side B
-      - ring: 1                     # higher; starts from scan.yaml's B2
-        views: 7
+      - ring: 1                     # planned: elevation 50.0 deg, distance 0.250 m, 14.1 deg off target
+        views: 7                    # (5_Joint capped at 2.85: the camera points a little beside the centre)
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 50, distance_m: 0.25}
-        joints: {2_Joint: -0.1708, 3_Joint: -1.4631, 4_Joint: 0.7972, 5_Joint: 2.8500, 6_Joint: 1.3313}
+        joints: {2_Joint: -0.3663, 3_Joint: -1.4005, 4_Joint: 0.8862, 5_Joint: 2.8500, 6_Joint: 1.4787}
         before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
+          - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist to the park orientation first: with A1's wrist the
+                                                          # folded elbow puts the gripper into the arm's base links
           - {2_Joint: 1.50, 3_Joint: -1.50}               # flip the elbow back at the top (forearm passes straight down here)
           - {2_Joint: 0.0, 3_Joint: -1.50}                # over the plant, elbow fully folded (arm at its shortest)
           - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # turn the wrist to side B, then down into B1
-      - ring: 0                     # low and wide; starts from scan.yaml's B0
+      - ring: 0                     # planned: elevation 35.2 deg, distance 0.250 m, 9.5 deg off target
         views: 10
         azimuth_deg: [-95, 95]
-        aim: {elevation_deg: 35, distance_m: 0.25}
-        joints: {2_Joint: -0.9936, 3_Joint: -0.0004, 4_Joint: 0.4127, 5_Joint: 2.8500, 6_Joint: 0.5153}
+        joints: {2_Joint: -1.0323, 3_Joint: -0.0629, 4_Joint: 0.4172, 5_Joint: 2.8500, 6_Joint: 0.3338}
         after:                      # crossing back B -> A, then the scan ends at the park pose
           - {4_Joint: 0.0, 5_Joint: 2.85, 6_Joint: 0.9}   # wrist as on the way in, before swinging over the plant
           - {2_Joint: 0.0, 3_Joint: -1.50}                # fold the elbow and come up over the plant (same pose as on the way in)
