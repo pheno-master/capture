@@ -236,3 +236,18 @@ def test_limits_are_checked_at_two_decimals():
     steps = [{"5_Joint": 3.0049, "6_Joint": 1.5049}, {"5_Joint": 3.0100, "6_Joint": 1.51}]
     bounds = {"5_Joint": (-3.0, 3.0), "6_Joint": (0.0, 1.5)}
     assert limit_violations(steps, bounds) == [(1, "5_Joint", 3.01), (1, "6_Joint", 1.51)]
+
+
+def test_the_tightest_limit_wins_and_is_named():
+    from capture.core.limits import combine_limits
+
+    model = {"2_Joint": (-1.57, 1.57), "6_Joint": (-1.57, 1.57), "5_Joint": (-3.05, 3.05)}
+    hard = {"2_Joint": (-2.27, 2.27), "6_Joint": (-3.05, 3.05), "5_Joint": (-2.85, 2.85)}
+    cable = {"6_Joint": (0.0, 1.5)}
+    bounds, source = combine_limits(["2_Joint", "5_Joint", "6_Joint", "7_Joint"], model, hard, cable, 1.0, margin=0.0)
+    assert bounds["2_Joint"] == (-1.57, 1.57) and source["2_Joint"] == "model"  # wider hard limit: model wins
+    assert bounds["5_Joint"] == (-2.85, 2.85) and source["5_Joint"] == "hard limit"
+    assert bounds["6_Joint"] == (0.0, 1.5) and source["6_Joint"] == "cable"  # the cable, never the spec
+    assert bounds["7_Joint"] == (-1.0, 1.0) and source["7_Joint"] == "fallback"
+    _, mixed = combine_limits(["6_Joint"], model, hard, {"6_Joint": (0.0, 2.0)}, 1.0, margin=0.0)
+    assert mixed["6_Joint"] == "cable / model"  # lower end from the cable, upper end from the model

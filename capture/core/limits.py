@@ -20,23 +20,41 @@ def urdf_joint_limits(urdf_xml: str) -> Bounds:
     return limits
 
 
-def search_bounds(joints: Sequence[str], model: Mapping[str, tuple[float, float]],
-                  overrides: Mapping[str, Sequence[float]], fallback: float, margin: float = 0.02) -> Bounds:
-    """Bounds to search within for each joint: an override from the config if
-    given (e.g. a servo that cannot reach the model's limit), otherwise the
-    robot model's limit shrunk by `margin`, otherwise +-fallback."""
+def combine_limits(joints: Sequence[str], model: Mapping[str, tuple[float, float]],
+                   hard: Mapping[str, Sequence[float]], cable: Mapping[str, Sequence[float]],
+                   fallback: float, margin: float = 0.02) -> tuple[Bounds, dict[str, str]]:
+    """The tightest of the limits that apply to each joint, and what decides it:
+    the robot model's (what MoveIt plans with; shrunk by `margin`), the hard
+    limits (inside the servo library's), and the cable limits (so the camera
+    cable is never pulled). A joint with none of them gets +-fallback."""
     bounds: Bounds = {}
+    source: dict[str, str] = {}
     for j in joints:
-        if j in overrides:
-            lo, hi = (float(v) for v in overrides[j])
-        elif j in model:
-            lo, hi = model[j][0] + margin, model[j][1] - margin
-        else:
-            lo, hi = -fallback, fallback
+        candidates = []
+        if j in model:
+            candidates.append(("model", model[j][0] + margin, model[j][1] - margin))
+        for label, limits in (("hard limit", hard), ("cable", cable)):
+            if j in limits:
+                lo, hi = (float(v) for v in limits[j])
+                if not lo < hi:
+                    raise ValueError(f"empty {label} range for {j}: [{lo}, {hi}]")
+                candidates.append((label, lo, hi))
+        if not candidates:
+            candidates.append(("fallback", -fallback, fallback))
+        lo_label, lo, _ = max(candidates, key=lambda c: c[1])
+        hi_label, _, hi = min(candidates, key=lambda c: c[2])
         if not lo < hi:
             raise ValueError(f"empty joint range for {j}: [{lo}, {hi}]")
         bounds[j] = (lo, hi)
-    return bounds
+        source[j] = lo_label if lo_label == hi_label else f"{lo_label} / {hi_label}"
+    return bounds, source
+
+
+def search_bounds(joints: Sequence[str], model: Mapping[str, tuple[float, float]],
+                  overrides: Mapping[str, Sequence[float]], fallback: float, margin: float = 0.02) -> Bounds:
+    """combine_limits without cable limits: the tighter of `overrides` and the
+    robot model's limit (shrunk by `margin`), otherwise +-fallback."""
+    return combine_limits(joints, model, overrides, {}, fallback, margin)[0]
 
 
 def narrow_bounds(bounds: Mapping[str, tuple[float, float]],

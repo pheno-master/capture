@@ -2,11 +2,13 @@ from datetime import datetime
 
 import pytest
 
+import numpy as np
+import pytest
 import yaml
 
 from capture.core.capture import CaptureSettings
 from capture.core.config import ParkSettings, RosSettings, ScanConfig, build_dataclass, load_config, scan_dir_name, scan_metadata
-from capture.core.limits import limit_violations
+from capture.core.limits import combine_limits, limit_violations
 from capture.core.route import SweepPath, plan_sweep_paths
 
 
@@ -35,7 +37,13 @@ def test_scan_config_fixed_poses_and_waypoints_are_inside_the_hard_limits(any_sc
     paths = cfg.motion.base_sweep.paths
     fixed = [dict(p.joints) for p in paths if p.aim.elevation_deg is None and p.aim.distance_m is None]
     fixed += [dict(w) for p in paths for w in (*p.before, *p.after)] + [dict(cfg.park.joints)]
-    assert limit_violations(fixed, cfg.ros.joint_limits_rad) == []
+    # the limits the robot applies: tightest of the robot model's (Yahboom's URDF, read from the robot at
+    # run time; copied here), the hard limits and the cable limits
+    urdf = {"1_Joint": (-3.05, 3.05), "2_Joint": (-1.57, 1.57), "3_Joint": (-1.57, 1.57),
+            "4_Joint": (-1.57, 1.57), "5_Joint": (-3.05, 3.05), "6_Joint": (-1.57, 1.57)}
+    limits, _ = combine_limits(list(cfg.ros.arm_joints), urdf, cfg.ros.joint_limits_rad, cfg.ros.cable_limits_rad,
+                               cfg.ros.joint_limit_rad, margin=0.0)
+    assert limit_violations(fixed, limits) == []
 
 
 def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(any_scan_config_path):
@@ -60,15 +68,21 @@ def test_scan_config_flips_the_elbow_only_with_the_upper_arm_out_flat(any_scan_c
     assert route.capture_count() == sum(p.views for p in cfg.motion.base_sweep.paths)
 
 
-def test_wide_config_two_rings_all_round_the_low_one_lower():
+def test_wide_config_side_a_at_full_range():
+    import math
     from pathlib import Path
 
-    paths = load_config(Path(__file__).resolve().parents[1] / "config" / "scan_wide.yaml").motion.base_sweep.paths
-    assert sorted(p.ring for p in paths) == [0, 0, 1, 1]  # no cap: the arm cannot aim from above ~50 deg
-    for ring in (0, 1):
-        sides = sorted(tuple(p.azimuth_deg) for p in paths if p.ring == ring)
-        assert sides == [(-95, 95), (85, 275)]
+    from capture.core.config import JETCOBOT_JOINT_LIMITS
+
+    cfg = load_config(Path(__file__).resolve().parents[1] / "config" / "scan_wide.yaml")
+    paths = cfg.motion.base_sweep.paths
+    assert sorted(p.ring for p in paths) == [0, 1] and all(p.joints["2_Joint"] > 0 for p in paths)  # side A
+    base_span = 2 * math.degrees(JETCOBOT_JOINT_LIMITS["1_Joint"][1])
+    for p in paths:
+        assert 325 <= p.azimuth_deg[1] - p.azimuth_deg[0] < base_span  # nearly all round, inside the base limit
     assert sum(p.views for p in paths) == 34
+    waypoints = [w for p in paths for w in (*p.before, *p.after)]
+    assert all(w.get("2_Joint", 1.0) > 0 for w in waypoints)  # never crosses over the plant
 
 def test_unknown_key_is_rejected():
     data = {"output_root": "/tmp", "plant_id": "p", "views": {"center": [0, 0, 0], "radius": 0.3, "radiuss": 1}}
@@ -82,7 +96,9 @@ def test_defaults_and_nested(tmp_path):
     cfg = load_config(p)
     assert cfg.ros == RosSettings()
     assert cfg.ros.base_frame == "scan_world" and cfg.ros.arm_joints[0] == "1_Joint"  # JetCobot defaults
-    assert cfg.ros.joint_limits_rad["5_Joint"] == (-2.85, 2.85) and cfg.ros.joint_limits_rad["6_Joint"] == (0.0, 1.5)
+    assert cfg.ros.joint_limits_rad["5_Joint"] == (-2.85, 2.85) and cfg.ros.joint_limits_rad["1_Joint"] == (-2.9, 2.9)
+    assert cfg.ros.joint_limits_rad["2_Joint"][1] == pytest.approx(np.radians(130))
+    assert cfg.ros.cable_limits_rad == {"6_Joint": (0.0, 1.5)}
     assert cfg.ros.keep_bend == ("3_Joint",) and cfg.capture.settle_time_s == 1.5
     assert cfg.views.center == (0, 0, 0.1)
 

@@ -22,12 +22,19 @@ from .views import HemisphereSpec
 # The JetCobot as set up for scanning: arm hanging from the ceiling, camera on the gripper, ROS 2 Humble
 # with MoveIt's demo.launch.py, usb_cam, and start_robot.sh publishing scan_world.
 JETCOBOT_ARM_JOINTS = ("1_Joint", "2_Joint", "3_Joint", "4_Joint", "5_Joint", "6_Joint")
-# Hard joint limits (rad), inside the robot model's (+-3.05 / +-1.57) with a safety margin. 5_Joint:
-# pymycobot (which the driver uses) rejects any command with 5_Joint beyond +-165 deg (+-2.880 rad), so
-# the real arm then keeps its last pose; +-2.85 stays safely inside. 6_Joint (wrist roll) is kept at
-# 0..1.5: turning it to -1.4 pulled the camera cable out. Every planned step is checked against these.
-JETCOBOT_JOINT_LIMITS = {"1_Joint": (-3.0, 3.0), "2_Joint": (-1.5, 1.5), "3_Joint": (-1.5, 1.5),
-                         "4_Joint": (-1.5, 1.5), "5_Joint": (-2.85, 2.85), "6_Joint": (0.0, 1.5)}
+# Hard joint limits (rad): a little inside pymycobot's limits for the MyCobot 280 (robot_limit.json:
+# +-168, +-135, +-150, +-145, +-165, +-180 deg). pymycobot, which the driver uses, rejects a whole command
+# with any joint beyond its limit, so the real arm then keeps its last pose. The robot model MoveIt plans
+# with is tighter for 2-4 and 6 (+-1.57 rad); the tightest limit that applies is used (limits.combine_limits).
+JETCOBOT_JOINT_LIMITS = {"1_Joint": (-2.90, 2.90),
+                         "2_Joint": (-2.25, 2.25),
+                         "3_Joint": (-2.50, 2.50),
+                         "4_Joint": (-2.40, 2.40),
+                         "5_Joint": (-2.85, 2.85),
+                         "6_Joint": (-3.00, 3.00)}
+# The camera cable, not the servo, sets how far the wrist roll may turn: at -1.38 rad (-79 deg) it pulled
+# the camera's USB out; 0..1.5 rad has run without trouble. Change this only after re-routing the cable.
+JETCOBOT_CABLE_LIMITS = {"6_Joint": (0.0, 1.5)}
 # Moves between rings and through the crossing are split into one move per group, in this order: the
 # real JetCobot refused a move into side B that changed all six joints at once, and took the same move one
 # joint at a time. Shoulder and elbow move together: apart, the forearm can swing into poses no waypoint
@@ -60,6 +67,8 @@ class RosSettings:
     joint_limit_rad: float = 1.5  # fallback for joints in neither joint_limits_rad nor the robot model
     # Limits used for planning and checking; joints not listed here use the robot model's limits.
     joint_limits_rad: Mapping[str, tuple[float, float]] = field(default_factory=lambda: dict(JETCOBOT_JOINT_LIMITS))
+    # The camera cable's safe range; combined with the hard limits and the robot model's (tightest wins).
+    cable_limits_rad: Mapping[str, tuple[float, float]] = field(default_factory=lambda: dict(JETCOBOT_CABLE_LIMITS))
     keep_bend: tuple[str, ...] = JETCOBOT_KEEP_BEND  # aim searches keep these joints' sign from the start pose
     move_groups: tuple[tuple[str, ...], ...] = JETCOBOT_MOVE_GROUPS  # transits move one group at a time
 

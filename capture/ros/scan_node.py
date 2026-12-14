@@ -24,7 +24,7 @@ from ..core.config import ScanConfig, load_config, scan_dir_name, scan_metadata,
 from ..core.dataset_writer import DatasetWriter
 from ..core.image_io import Cv2ImageWriter
 from ..core.geometry import camera_target_to_ee_target, make_transform
-from ..core.limits import limit_violations, search_bounds, urdf_joint_limits
+from ..core.limits import combine_limits, limit_violations, urdf_joint_limits
 from ..core.motion import RollSearchMover, roll_about_optical_axis
 from ..core.parking import JointParker, parse_joint_assignments
 from ..core.route import Route, RouteMover, SweepPath, invalid_steps, plan_base_sweep, plan_route, plan_sweep_paths
@@ -339,7 +339,7 @@ def plan_scan_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: di
 def plan_configured_route(node: Node, cfg: ScanConfig, T_ee_cam: np.ndarray, start: dict[str, float],
                           fk=None) -> Route:
     """The planned route, refused if any step has a joint outside its limits
-    (robot model, or ros.joint_limits_rad for servos that stop earlier)."""
+    (the tightest of the robot model's, the hard limits and the cable limits)."""
     route = _plan_configured_route(node, cfg, T_ee_cam, start, fk)
     if cfg.ros.arm_joints:
         bounds = joint_search_bounds(node, cfg, list(cfg.ros.arm_joints), margin=0.0)
@@ -504,17 +504,16 @@ def print_aim(r, center) -> None:
 
 def joint_search_bounds(node: Node, cfg: ScanConfig, vary: list[str],
                         margin: float = 0.02) -> dict[str, tuple[float, float]]:
-    """Per-joint search bounds: config overrides, else the robot model's limits
-    (from /robot_description), else ros.joint_limit_rad. Printed for checking."""
+    """Per-joint limits: the tightest of the robot model's (from /robot_description),
+    the hard limits and the cable limits (all set in code). Printed for checking."""
     from .robot_model import fetch_robot_description
 
     xml = fetch_robot_description(node)
     model = urdf_joint_limits(xml) if xml else {}
     if not model:
         print(f"no joint limits from /robot_description: using +-{cfg.ros.joint_limit_rad:.2f} rad")
-    bounds = search_bounds(vary, model, cfg.ros.joint_limits_rad, cfg.ros.joint_limit_rad, margin)
-    source = {j: "hard limit" if j in cfg.ros.joint_limits_rad else ("model" if j in model else "fallback")
-              for j in vary}
+    bounds, source = combine_limits(vary, model, cfg.ros.joint_limits_rad, cfg.ros.cable_limits_rad,
+                                    cfg.ros.joint_limit_rad, margin)
     print("joint limits used: " + ", ".join(f"{j} [{lo:+.2f}, {hi:+.2f}] ({source[j]})"
                                              for j, (lo, hi) in bounds.items()))
     return bounds
