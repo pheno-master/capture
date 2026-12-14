@@ -87,8 +87,8 @@ motion:
 obstacle:                           # the plant in MoveIt: every move, waypoints included, goes around it
   enabled: true                     # wider than in scan.yaml (0.12 m): keeps the arm further from the plant
   center: [0.0, 0.0, -0.585]        # cylinder centre in scan_world: the top is at -0.42
-  radius: 0.18
-  height: 0.33
+  radius: 0.2
+  height: 0.3
   planning_frame: base_link         # robot model link the obstacle is stored relative to
 
 park:
