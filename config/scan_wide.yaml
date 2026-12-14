@@ -2,7 +2,7 @@
 #
 #   ring 0: low and wide   (asked: 30 deg elevation, 0.25 m from the plant centre)
 #   ring 1: higher         (asked: 50 deg, 0.25 m)
-#   ring 2: cap from above (asked: 70 deg, 0.20 m; 4 views, side A only)
+#   ring 2: cap from above (asked: 70 deg, 0.15 m; 4 views, side A only)
 #
 # Sequence (one crossing over the plant in each direction):
 #   park -> A0 -> A1 -> cap -> crossing -> B1 -> B0 -> crossing back -> park
@@ -14,7 +14,7 @@
 # The two sides overlap by 10 deg at each seam.
 #
 # The cap is not taken from straight above the plant: a camera on the 1_Joint axis would only
-# spin in place, giving images from one point (no depth). At 70 deg it sits beside the axis, so
+# spin in place, giving images from one point (no depth). At 65 deg it sits beside the axis, so
 # turning 1_Joint moves it around the plant and the cap views see the canopy from different places.
 #
 # Every pose is fitted on the robot by --plan-route (aim:), starting from the matching pose of
@@ -34,7 +34,7 @@ views:                              # here only the plant centre is used (and st
   center: [0.0, 0.0, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
   radius: 0.25
   elevations_deg: [30, 50, 65]
-  radii: [0.25, 0.25, 0.20]
+  radii: [0.25, 0.25, 0.15]
   views_per_ring: [20, 14, 4]
   azimuth_range_deg: [0, 360]
   up: [0, 0, 1]
@@ -65,7 +65,7 @@ motion:
       - ring: 2                     # cap from above: 4 views spread over 240 deg, same arm configuration as A1
         views: 4
         azimuth_deg: [60, 300]
-        aim: {elevation_deg: 65, distance_m: 0.20}
+        aim: {elevation_deg: 65, distance_m: 0.15}
         joints: {2_Joint: 0.1828, 3_Joint: 1.4756, 4_Joint: -0.7675, 5_Joint: 0.3439, 6_Joint: 1.4964}
       # ---------------------------------------------------------------- side B
       - ring: 1                     # higher; starts from scan.yaml's B2
