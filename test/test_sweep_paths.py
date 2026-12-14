@@ -257,9 +257,9 @@ def test_gap_fill_paths_get_the_looser_aiming_limits_and_only_they_do():
     from capture.core.aim import AimReport
     from capture.core.sweep_paths import MAX_AXIS_MISS_GAP_M, MAX_AXIS_MISS_M, aim_shortfall
 
-    side_b = AimReport(3.9, 50.0, 0.25, 14.1, 0.058, -0.47)  # side B's best: 58 mm, 14.1 deg
-    assert MAX_AXIS_MISS_M < 0.058 <= MAX_AXIS_MISS_GAP_M
-    assert aim_shortfall(side_b, 50, 0.25) is not None  # a normal path refuses it
-    assert aim_shortfall(side_b, 50, 0.25, gap_fill=True) is None  # a gap-filling path takes it
-    worse = AimReport(3.9, 50.0, 0.25, 20.0, 0.08, -0.47)
-    assert aim_shortfall(worse, 50, 0.25, gap_fill=True) is not None  # but not anything
+    side_b = AimReport(3.9, 50.0, 0.22, 13.8, 0.047, -0.47)  # side B at 50 deg, 0.22 m: 47 mm, 13.8 deg
+    assert MAX_AXIS_MISS_M < 0.047 <= MAX_AXIS_MISS_GAP_M == 0.05
+    assert aim_shortfall(side_b, 50, 0.22) is not None  # a normal path refuses it
+    assert aim_shortfall(side_b, 50, 0.22, gap_fill=True) is None  # a gap-filling path takes it
+    far = AimReport(3.9, 50.0, 0.25, 14.1, 0.058, -0.47)  # the same pose 0.25 m away: 58 mm
+    assert aim_shortfall(far, 50, 0.25, gap_fill=True) is not None  # over 50 mm even for a gap view

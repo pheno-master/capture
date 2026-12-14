@@ -1,0 +1,71 @@
+# Wide scan, side A only: the same two rings as scan_wide.yaml, without side B's gap views.
+# To compare with scan_wide.yaml and see whether side B is needed at all.
+#
+#   ring 0: low and wide (36.9 deg elevation, 0.245 m from the plant centre), covers 330 deg
+#   ring 1: higher       (48.4 deg, 0.252 m), covers 331 deg
+#
+# Sequence: park -> ring 0 -> ring 1 -> park. No crossing over the plant.
+#
+# Each ring is one sweep of 1_Joint (base) to about +-165 deg, just inside its hard limit (+-2.90 rad,
+# set in code, inside pymycobot's +-168 deg); every view aims within 0-4 mm. The 30 deg gap is a gap in
+# camera positions: with the camera's 110 deg field of view, the views either side of it (at about 323
+# and 353 deg) look into it from both sides.
+#
+# The robot setup (frames, topics, joint names and limits) and the capture settings are set in code
+# (RosSettings, CaptureSettings); this file only describes the scan.
+
+output_root: /home/jetson/scans
+plant_id: plant01
+notes: "arm upside-down; wide scan, side A only (to compare with scan_wide.yaml)"
+
+views:                              # here only the plant centre is used (and stored in the metadata)
+  center: [0.0, 0.0, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
+  radius: 0.25
+  elevations_deg: [37, 48]
+  radii: [0.245, 0.245]
+  views_per_ring: [20, 14]
+  azimuth_range_deg: [0, 360]
+  up: [0, 0, 1]
+
+motion:
+  route: base_sweep
+  sweep_joint: 1_Joint
+  max_joint_step_rad: 1.2
+  base_sweep:
+    transit_via_park: false         # sides are switched once, through the crossing waypoints below
+    paths:
+      # Ring 0 has the elbow bent one way (3_Joint <= 0), ring 1 the other way (3_Joint > 0), which it needs to
+      # get that high. Both flips happen with the upper arm out flat at the top (2_Joint = 1.5), where the
+      # straightened forearm is far from the plant. Moves between paths go one joint group at a time (set in code).
+      - ring: 0                     # planned: elevation 36.9 deg, distance 0.245 m, 0.0 deg off target, axis miss 0 mm
+        views: 20                   # base -164.7 .. +165.3 deg (about 17.4 deg apart)
+        azimuth_deg: [-7, 323]
+        joints: {2_Joint: 1.0678, 3_Joint: -0.0263, 4_Joint: -0.3599, 5_Joint: 0.2997, 6_Joint: 1.0436}
+      - ring: 1                     # planned: elevation 48.4 deg, distance 0.252 m, 0.0 deg off target, axis miss 0 mm
+        views: 14                   # elbow bent the other way; base -165.3 .. +165.7 deg (about 25.5 deg apart)
+        azimuth_deg: [-13, 318]
+        joints: {2_Joint: 0.3851, 3_Joint: 1.4998, 4_Joint: -0.9806, 5_Joint: 0.3083, 6_Joint: 1.4986}
+        before:                     # flip the elbow at the top, upper arm out flat, away from the plant
+          - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into ring 1
+        after:                      # flip the elbow back at the top, then the scan ends at the park pose
+          - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward
+          - {4_Joint: -0.3, 5_Joint: 0.2, 6_Joint: 0.0}   # wrist to the park orientation
+          - {2_Joint: 1.50, 3_Joint: -1.05}               # bend the elbow back (forearm stays out to the side)
+
+obstacle:                           # the plant in MoveIt: every move, waypoints included, goes around it
+  enabled: true                     # wider than in scan.yaml (0.12 m): keeps the arm further from the plant
+  center: [0.0, 0.0, -0.585]        # cylinder centre in scan_world: the top is at -0.42
+  radius: 0.20
+  height: 0.30
+  planning_frame: base_link         # robot model link the obstacle is stored relative to
+
+park:
+  enabled: true
+  wait_for_enter: true
+  joints:
+    1_Joint: 0.0
+    2_Joint: 1.5
+    3_Joint: -0.25
+    4_Joint: -0.3
+    5_Joint: 1.57
+    6_Joint: 0.45

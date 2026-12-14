@@ -229,3 +229,17 @@ def test_sweep_path_with_aim_azimuths_and_waypoints():
         build_dataclass(SweepPathSettings, {"ring": 0, "joints": {}, "aim": {"elevation": 42}})
     with pytest.raises(KeyError):  # joint limits are set in code, not per path
         build_dataclass(SweepPathSettings, {"ring": 0, "joints": {}, "limits": {"3_Joint": [-1.5, 0.0]}})
+
+
+def test_side_a_only_variant_matches_the_wide_scan_without_side_b():
+    from pathlib import Path
+
+    config = Path(__file__).resolve().parents[1] / "config"
+    wide = load_config(config / "scan_wide.yaml").motion.base_sweep.paths
+    only_a = load_config(config / "scan_wide_a.yaml").motion.base_sweep.paths
+    side_a = [p for p in wide if not p.gap_fill]
+    assert [(p.ring, dict(p.joints), tuple(p.azimuth_deg), p.views) for p in only_a] == \
+           [(p.ring, dict(p.joints), tuple(p.azimuth_deg), p.views) for p in side_a]  # same views as side A
+    waypoints = [w for p in only_a for w in (*p.before, *p.after)]
+    assert all(w.get("2_Joint", 1.0) > 0 for w in waypoints)  # never crosses over the plant
+    assert sum(p.views for p in only_a) == 34

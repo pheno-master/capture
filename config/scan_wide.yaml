@@ -12,7 +12,8 @@
 # Side B (the mirrored configuration) fills that gap with 3 views per ring, a few degrees past it on each
 # side. It cannot aim as well: it needs the wrist (5_Joint) near 3.0 rad, pymycobot stops it at 165 deg,
 # and with every other joint searched over its whole range its best pose misses the plant axis by
-# 41-58 mm. These paths are marked gap_fill: they get looser aiming limits (set in code) and their views
+# 30-58 mm (less when lower and closer). These paths are marked gap_fill: they get looser aiming limits
+# (set in code, at most 50 mm) and their views
 # are listed as "off_centre_views" in the scan's metadata.json, so the reconstruction can use them where
 # nothing else sees that part of the plant, or leave them out.
 #
@@ -31,7 +32,7 @@ views:                              # here only the plant centre is used (and st
   center: [0.0, 0.0, -0.50]         # canopy centre in scan_world (m), on the 1_Joint axis
   radius: 0.25
   elevations_deg: [37, 48]
-  radii: [0.25, 0.25]
+  radii: [0.245, 0.245]
   views_per_ring: [23, 17]
   azimuth_range_deg: [0, 360]
   up: [0, 0, 1]
@@ -59,10 +60,11 @@ motion:
         before:                     # flip the elbow at the top, upper arm out flat, away from the plant
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # straighten the forearm outward, then MoveIt lowers into ring 1
       # ---------------------------------------------------------------- side B: the gap only
-      - ring: 1                     # gap fill: elevation 50.0 deg, distance 0.250 m, 14.1 deg off target, axis miss 58 mm
-        views: 3                    # ring 1's gap is 318..347 deg
+      - ring: 1                     # gap fill, refitted closer and a little lower: at 50 deg and 0.25 m it missed
+        views: 3                    # the plant axis by 58 mm (limit for gap views: 50 mm). Ring 1's gap is 318..347 deg
         azimuth_deg: [315, 350]
         gap_fill: true
+        aim: {elevation_deg: 48, distance_m: 0.22}
         joints: {2_Joint: -0.3663, 3_Joint: -1.4005, 4_Joint: 0.8862, 5_Joint: 2.8500, 6_Joint: 1.4787}
         before:                     # crossing A -> B (no images; 1_Joint stays where side A ended)
           - {2_Joint: 1.50, 3_Joint: 0.0}                 # back up: upper arm out flat, forearm straight outward

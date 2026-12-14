@@ -35,10 +35,11 @@ MAX_OFF_TARGET_DEG = 10.0
 MAX_AXIS_MISS_M = 0.025  # how close the line of sight must pass the plant axis
 MAX_POSITION_ERROR = 3.0  # degrees of elevation (or cm of distance) from the requested position
 # Paths marked gap_fill (side B filling the gap side A's sweeps leave) cannot aim within the limits
-# above: pymycobot stops the wrist at 165 deg, so side B's best pose misses the plant axis by ~56 mm.
+# above: pymycobot stops the wrist at 165 deg, so side B points about 10-14 deg beside the plant and
+# misses its axis by 30-58 mm depending on elevation and distance (less when lower and closer).
 # Their views are allowed this much and marked as off-centre in the scan data.
 MAX_OFF_TARGET_GAP_DEG = 15.0
-MAX_AXIS_MISS_GAP_M = 0.060
+MAX_AXIS_MISS_GAP_M = 0.050
 
 
 @dataclass(frozen=True)

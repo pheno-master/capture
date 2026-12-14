@@ -30,7 +30,7 @@ def scan_config_path() -> Path:
     return ROOT / "config" / "scan.yaml"
 
 
-@pytest.fixture(params=["scan.yaml", "scan_wide.yaml"])
+@pytest.fixture(params=["scan.yaml", "scan_wide.yaml", "scan_wide_a.yaml"])
 def any_scan_config_path(request) -> Path:
     """Every scan config in config/: the rules that hold for all of them are checked on each."""
     return ROOT / "config" / request.param
