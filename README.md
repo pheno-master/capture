@@ -25,6 +25,7 @@ capture/
     dataset_reader.py    load_dataset
     image_io.py          ImageWriter protocol + OpenCV implementation
     config.py            YAML/JSON → frozen dataclasses (unknown keys rejected)
+    calibration.py       intrinsics from a checkerboard scan (partial grids, k1 k2)
     feature_tracks.py    SIFT features, pairwise matching, union-find tracks
     pose_refinement.py   two-stage bundle adjustment of the recorded poses
     board_check.py       checkerboard-plane consistency check of a set of poses
@@ -39,6 +40,7 @@ capture/
     scan_node.py         composition root / entry point
   tools/
     export_colmap.py     scan folder → COLMAP text model with known poses
+    calibrate.py         checkerboard scan → intrinsics_calibrated.json
     refine_poses.py      scan folder → poses_refined.json
     check_board.py       board-plane check of recorded or refined poses
     plot_views.py        plot of planned (config) or captured (scan) views
@@ -120,7 +122,7 @@ off by up to tens of pixels (mostly a zero-point error of joint 6, about 44 deg)
 scale of the recorded positions.
 
 ```sh
-python -m capture.tools.calibrate ...                        # once per camera, writes intrinsics_calibrated.json
+python -m capture.tools.calibrate checkerboard_scan --into scan_1 scan_2   # once per camera
 python -m capture.tools.refine_poses /path/to/scan_dir       # writes scan_dir/poses_refined.json
 python -m capture.tools.check_board scan_1 scan_2 scan_3 --poses refined
 ```
@@ -134,6 +136,7 @@ reuses saved tracks.
 
 | Step | Module | What it does |
 |---|---|---|
+| Calibration | `capture.core.calibration` | A scan of the checkerboard (25 mm squares). The board overflows the image, so each frame gives its largest partial grid. Grids that miss a plane homography by 15 px or more are dropped, and the corner labelling is brought to one handedness. Pinhole with k1 and k2, then the worst view is dropped until every view is within 1.5 px. |
 | Feature tracks | `capture.core.feature_tracks` | SIFT (5000 per image) in every frame, FLANN matching of all view pairs with ratio test 0.75, RANSAC fundamental matrix at 2 px (at least 15 inliers), pairwise matches linked into tracks with union-find. A track seen twice in one frame is dropped. |
 | Camera model | `capture.core.pose_refinement` | `T_world_cam = T_recorded @ C_ring @ D_frame`. One 6-DOF correction per ring, since only the base turns within a ring. A small per-frame correction, held near the identity by a prior. |
 | Stage 1 | | Ring corrections only, starting from the joint-6 rotation (`--ring-start-deg`, default -10, 5, -43). Three rounds, re-triangulating the points and removing outliers at 40, 15 and 6 px (and points closer than 5 cm). |
@@ -150,7 +153,8 @@ start far from the truth (more than about 20 deg) can end in a wrong minimum.
 
 ### Results on the APW scans (15 Dec 2026)
 
-Intrinsics from the checkerboard calibration: fx 952.1, fy 950.6, cx 338.0,
+Intrinsics from the checkerboard calibration (`checkerboard_calibration_scan`,
+grid in 34 frames, 26 usable, 20 kept): fx 952.1, fy 950.6, cx 338.0,
 cy 298.7, k1 -0.421, k2 0.194 (rms 0.31 px).
 
 | | Scan 1 | Scan 2 | Scan 3 |
